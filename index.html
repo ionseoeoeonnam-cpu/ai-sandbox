@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>원시의 마음 - 관전 연대기</title>
+<title>원시의 마음 - 실시간 관전 연대기</title>
 <style>
 	*{box-sizing:border-box;margin:0}
 	body{height:100vh;display:flex;flex-direction:column;background:#1b2621;color:#f3e7ce;font:14px/1.6 system-ui,sans-serif;overflow:hidden}
 	#bar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#322319;border-bottom:3px solid #c98b3c;flex-wrap:wrap}
 	#bar button,#bar select{font:13px system-ui,sans-serif;background:#f3e7ce;color:#2b1d12;border:2px solid #1b120b;padding:4px 10px;cursor:pointer;font-weight:700}
 	#bar button:hover{background:#ffe8b8}
+	#bar button.on{background:#8bd97b;color:#142911}
 	#main{flex:1;display:flex;min-height:0}
 	#mapWrap{flex:1;position:relative;overflow:hidden;background:#1d2a24}
 	canvas{display:block;width:100%;height:100%;image-rendering:pixelated;cursor:grab}
+	#replayBanner{position:absolute;top:10px;left:50%;transform:translateX(-50%);background:#3b2416ee;border:2px solid #f0b956;padding:6px 14px;border-radius:20px;display:none;align-items:center;gap:10px;font-weight:700;color:#ffd98a;z-index:5}
+	#replayBanner button{background:#f0b956;color:#1b120b;border:none;padding:3px 10px;border-radius:12px;cursor:pointer;font-weight:700}
 	#side{width:min(520px,48vw);display:flex;flex-direction:column;background:#241a13;border-left:3px solid #c98b3c}
 	#tabs{display:flex;border-bottom:2px solid #593f2b}
 	#tabs button{flex:1;padding:10px 6px;background:#241a13;color:#cbb893;border:none;cursor:pointer;font:13px system-ui,sans-serif;font-weight:700}
@@ -23,7 +26,10 @@
 	#filters select{margin-left:auto;background:#3b2a1e;color:#f3e7ce;border:1px solid #6e5036;padding:3px 6px;font:12px system-ui,sans-serif}
 	#content{flex:1;overflow:auto;padding:12px}
 	.turn{background:#2f2218;border:1px solid #5c432e;border-radius:6px;padding:12px;margin-bottom:12px}
-	.turn-hd{display:flex;justify-content:space-between;color:#e8b25c;font-weight:700;border-bottom:1px solid #ffffff1a;padding-bottom:6px;margin-bottom:10px;font-size:13px}
+	.turn.viewing{border-color:#ffd98a;box-shadow:0 0 0 1px #ffd98a}
+	.turn-hd{display:flex;justify-content:space-between;align-items:center;gap:6px;color:#e8b25c;font-weight:700;border-bottom:1px solid #ffffff1a;padding-bottom:6px;margin-bottom:10px;font-size:13px;flex-wrap:wrap}
+	.btn-snap{background:#453222;color:#ffd98a;border:1px solid #8a643a;padding:2px 7px;border-radius:4px;cursor:pointer;font-size:11px}
+	.btn-snap:hover{background:#5c432e}
 	.entry{padding:8px 0;border-bottom:1px dashed #ffffff16}
 	.entry:last-child{border:none;padding-bottom:0}
 	.who{color:#ffd98a;font-weight:700;cursor:pointer;text-decoration:underline;font-size:14px}
@@ -32,6 +38,7 @@
 	.b-build{background:#d97b29;color:#1b120b}
 	.b-craft{background:#7ea6c4;color:#121e26}
 	.b-steal{background:#c94038;color:#fff}
+	.b-revive{background:#66c770;color:#102412}
 	.b-err{background:#7d3328;color:#ffd6cf}
 	.b-trait{background:#453222;color:#e8c98e;border:1px solid #8a643a}
 	.thought{margin-top:6px;padding:7px 10px;background:#1f2e38;border-left:3px solid #6cb4d9;color:#cde8f5;border-radius:0 4px 4px 0;font-size:13.5px}
@@ -41,7 +48,7 @@
 	.roster{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:12px}
 	.chip{background:#36271c;color:#e8d9bc;border:1px solid #6b4e34;padding:4px 8px;border-radius:4px;cursor:pointer;font-size:12px}
 	.chip.on{background:#c98b3c;color:#1b120b;font-weight:700;border-color:#ffd98a}
-	.chip.dead{opacity:.45;text-decoration:line-through}
+	.chip.dead{opacity:.55;text-decoration:line-through}
 	.stat{margin:6px 0;font-size:13px}
 	meter{width:62%;height:14px;vertical-align:middle}
 	h3{color:#e8b25c;margin:14px 0 6px;font-size:14px}
@@ -54,7 +61,8 @@
 <div id="bar">
 	<b style="color:#ffd98a">원시의 마음</b>
 	<span id="meta" style="font-size:13px">불러오는 중...</span>
-	<button id="bReload">최신 기록 새로고침</button>
+	<button id="bAuto" class="on">자동 갱신 ON (30초)</button>
+	<button id="bReload">지금 새로고침</button>
 	<select id="bubMode" title="지도 말풍선 표시">
 		<option value="speech">지도 말풍선: 대화</option>
 		<option value="thought">지도 말풍선: 속마음</option>
@@ -63,11 +71,17 @@
 	<span id="status" style="margin-left:auto;color:#cbb893;font-size:12px"></span>
 </div>
 <div id="main">
-	<div id="mapWrap"><canvas id="cv"></canvas></div>
+	<div id="mapWrap">
+		<canvas id="cv"></canvas>
+		<div id="replayBanner">
+			<span id="replayTxt"></span>
+			<button onclick="exitReplay()">최신으로 돌아가기</button>
+		</div>
+	</div>
 	<aside id="side">
 		<div id="tabs">
-			<button id="tChron" class="on">연대기</button>
-			<button id="tTalk">대화·속마음 모아보기</button>
+			<button id="tChron" class="on">연대기 (전체 기록)</button>
+			<button id="tTalk">대화·속마음</button>
 			<button id="tAgent">인물</button>
 		</div>
 		<div id="filters"></div>
@@ -76,12 +90,14 @@
 </div>
 <script>
 'use strict';
-const N=64, T=16, H=12, D='#20150f';
+const N=64, T=16, H=12, D='#20150f', POLL_SEC=30;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const BNAME={campfire:'모닥불',hut:'움막',totem:'돌탑 표식',farm:'농장'};
 
 let W=null, map=[], props=[], sel=null, tab='chron', filterKind='all', filterName='', bubMode='speech';
+let autoOn=true, countdown=POLL_SEC, viewTurn=null;
+let dispPos={}, animState=null;
 
 function makeMap(seed){
 	let s=seed||1;
@@ -164,7 +180,8 @@ cv.onpointermove=e=>{
 cv.onpointerup=e=>{
 	if(W&&drag&&drag.m<=5){
 		const rect=cv.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
-		const hit=W.agents.filter(a=>{const [x,y]=toScreen(a.x*T,a.y*H);return Math.abs(mx-x)<10*cam.z+4&&my>y-18*cam.z-4&&my<y+8;}).sort((a,b)=>b.y-a.y)[0];
+		const agents=getActiveAgents();
+		const hit=agents.filter(a=>{const p=getPos(a);const [x,y]=toScreen(p.x*T,p.y*H);return Math.abs(mx-x)<10*cam.z+4&&my>y-18*cam.z-4&&my<y+8;}).sort((a,b)=>getPos(b).y-getPos(a).y)[0];
 		if(hit)selectAgent(hit.name);
 	}
 	drag=null;
@@ -176,14 +193,71 @@ cv.onwheel=e=>{
 	const k=1/cam.z-1/z;cam.x+=(mx-cv.width/2)*k;cam.y+=(my-cv.height/2)*k;cam.z=z;render();
 };
 
+function getActiveAgents(){
+	if(!W)return [];
+	if(viewTurn!=null){
+		const h=(W.history||[]).find(x=>x.turn===viewTurn);
+		if(h&&h.snapshot)return h.snapshot;
+	}
+	return W.agents||[];
+}
+function getPos(a){
+	if(viewTurn==null&&dispPos[a.name])return dispPos[a.name];
+	return {x:a.x,y:a.y};
+}
+
 function selectAgent(name){
 	if(!W)return;
 	const a=W.agents.find(x=>x.name===name);
 	if(!a)return;
-	sel=a;cam.x=a.x*T;cam.y=a.y*H;
+	sel=a;
+	const p=getPos(a);
+	cam.x=p.x*T;cam.y=p.y*H;
 	setTab('agent');render();
 }
 window.selectAgent=selectAgent;
+
+function viewSnapshot(turn){
+	viewTurn=turn;
+	$('replayTxt').textContent=`⏪ Turn ${turn} 시점 지도 보는 중`;
+	$('replayBanner').style.display='flex';
+	renderSide();render();
+}
+function exitReplay(){
+	viewTurn=null;
+	$('replayBanner').style.display='none';
+	renderSide();render();
+}
+window.viewSnapshot=viewSnapshot;
+window.exitReplay=exitReplay;
+
+/* 새 턴 도착 시 부드러운 이동 애니메이션 */
+function startMoveAnim(oldAgents,newAgents){
+	const from={}, to={};
+	let moved=false;
+	for(const a of newAgents){
+		const old=oldAgents.find(x=>x.name===a.name);
+		from[a.name]=old?{x:old.x,y:old.y}:{x:a.x,y:a.y};
+		to[a.name]={x:a.x,y:a.y};
+		if(Math.hypot(from[a.name].x-to[a.name].x,from[a.name].y-to[a.name].y)>0.2)moved=true;
+		dispPos[a.name]={...from[a.name]};
+	}
+	if(!moved){for(const a of newAgents)dispPos[a.name]={x:a.x,y:a.y};render();return;}
+	animState={start:performance.now(),dur:1600,from,to};
+	requestAnimationFrame(stepAnim);
+}
+function stepAnim(now){
+	if(!animState)return;
+	const t=Math.min(1,(now-animState.start)/animState.dur);
+	const ease=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
+	for(const name in animState.to){
+		const f=animState.from[name], o=animState.to[name];
+		dispPos[name]={x:f.x+(o.x-f.x)*ease,y:f.y+(o.y-f.y)*ease};
+	}
+	render();
+	if(t<1)requestAnimationFrame(stepAnim);
+	else animState=null;
+}
 
 function drawBubble(x,y,text,isThought){
 	ctx.font='12px system-ui,sans-serif';
@@ -204,6 +278,7 @@ function render(){
 	const [ox,oy]=toScreen(0,0);
 	ctx.drawImage(ground,ox,oy,ground.width*cam.z,ground.height*cam.z);
 
+	const agents=getActiveAgents();
 	const list=[
 		...props.map(p=>({y:p.y,d:()=>put(p.k==='tree'?tree:rock,p.x*T,p.y*H)})),
 		...(W.foods||[]).map(f=>({y:f.y,d:()=>put(berry,f.x*T,f.y*H)})),
@@ -225,26 +300,29 @@ function render(){
 				ctx.textAlign='left';
 			}
 		}})),
-		...W.agents.map(a=>({y:a.y,d:()=>{
-			if(a.hp<=0)return put(rock,a.x*T,a.y*H);
-			put(person(a.id,a.hasArmor),a.x*T,a.y*H);
-			const [x,y]=toScreen(a.x*T,a.y*H);
-			if(a===sel){ctx.strokeStyle='#ffe27a';ctx.lineWidth=2;ctx.strokeRect(x-7*cam.z,y-17*cam.z,14*cam.z,19*cam.z);}
-			if(cam.z>1.1){
-				const eq=(a.hasSword?'⚔':'')+(a.hasArmor?'🛡':'');
-				const label=a.name+(eq?' '+eq:'');
-				ctx.font='11px system-ui';ctx.textAlign='center';
-				ctx.fillStyle=D;ctx.fillText(label,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(label,x,y+12);ctx.textAlign='left';
-			}
-		}}))
+		...agents.map(a=>{
+			const p=getPos(a);
+			return {y:p.y,d:()=>{
+				if(a.hp<=0)return put(rock,p.x*T,p.y*H);
+				put(person(a.id,a.hasArmor),p.x*T,p.y*H);
+				const [x,y]=toScreen(p.x*T,p.y*H);
+				if(sel&&sel.name===a.name){ctx.strokeStyle='#ffe27a';ctx.lineWidth=2;ctx.strokeRect(x-7*cam.z,y-17*cam.z,14*cam.z,19*cam.z);}
+				if(cam.z>1.1){
+					const eq=(a.hasSword?'⚔':'')+(a.hasArmor?'🛡':'');
+					const label=a.name+(eq?' '+eq:'');
+					ctx.font='11px system-ui';ctx.textAlign='center';
+					ctx.fillStyle=D;ctx.fillText(label,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(label,x,y+12);ctx.textAlign='left';
+				}
+			}};
+		})
 	];
 	list.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
 
-	if(bubMode!=='off'&&cam.z>1.2){
+	if(viewTurn==null&&bubMode!=='off'&&cam.z>1.2){
 		for(const a of W.agents){
 			if(a.hp<=0)continue;
 			const txt=bubMode==='speech'?a.lastSpeech:(a.lastThought||(a.thoughtHistory&&a.thoughtHistory.at(-1)));
-			if(txt){const [x,y]=toScreen(a.x*T,a.y*H-18);drawBubble(x,y,txt,bubMode==='thought');}
+			if(txt){const p=getPos(a);const [x,y]=toScreen(p.x*T,p.y*H-18);drawBubble(x,y,txt,bubMode==='thought');}
 		}
 	}
 }
@@ -266,7 +344,7 @@ function renderFilters(){
 	if(!W||tab==='agent'){f.style.display='none';return;}
 	f.style.display='flex';
 	const pills=tab==='chron'
-		?[['all','전체'],['speech','대화'],['build','건설·농사'],['craft','채굴·제작'],['event','공격·도둑질']]
+		?[['all','전체'],['speech','대화'],['build','건설·농사'],['craft','채굴·제작'],['event','전투·도둑질·부활']]
 		:[['all','대화+속마음'],['speech','대화만'],['thought','속마음만']];
 	const opts='<option value="">모든 인물</option>'+W.agents.map(a=>`<option value="${esc(a.name)}" ${filterName===a.name?'selected':''}>${esc(a.name)}</option>`).join('');
 	f.innerHTML=pills.map(([k,lbl])=>`<button class="pill ${filterKind===k?'on':''}" data-k="${k}">${lbl}</button>`).join('')+`<select id="fWho">${opts}</select>`;
@@ -286,14 +364,17 @@ function renderSide(){
 				if(filterKind==='speech')return !!l.speech;
 				if(filterKind==='build')return ['build','harvest'].includes(l.action)||!!l.buildType;
 				if(filterKind==='craft')return ['gather_iron','craft'].includes(l.action);
-				if(filterKind==='event')return ['attack','steal_farm','give_food','death'].includes(l.action);
+				if(filterKind==='event')return ['attack','steal_farm','give_food','death','revive'].includes(l.action);
 				return true;
 			});
 			if(!logs.length&&(filterName||filterKind!=='all'))return '';
-			return `<div class="turn">
+			return `<div class="turn ${viewTurn===h.turn?'viewing':''}">
 				<div class="turn-hd">
 					<span>Turn ${h.turn}${h.status&&h.status!=='정상'?'<span class="badge b-err">'+esc(h.status)+'</span>':''}</span>
-					<span>${fmtTime(h.at)}</span>
+					<span>
+						${h.snapshot?`<button class="btn-snap" onclick="viewSnapshot(${h.turn})">이 시점 지도</button> `:''}
+						${fmtTime(h.at)}
+					</span>
 				</div>
 				${logs.length?logs.map(l=>`
 					<div class="entry">
@@ -301,6 +382,7 @@ function renderSide(){
 						${l.action==='build'?'<span class="badge b-build">건설</span>':''}
 						${l.action==='craft'?'<span class="badge b-craft">제작</span>':''}
 						${l.action==='steal_farm'?'<span class="badge b-steal">도둑질</span>':''}
+						${l.action==='revive'?'<span class="badge b-revive">부활</span>':''}
 						<span class="act">${esc(l.detail||l.action)}</span>
 						${l.thought?'<div class="thought"><b>속마음</b>'+esc(l.thought)+'</div>':''}
 						${l.speech?'<div class="speech"><b>대화</b>“'+esc(l.speech)+'”</div>':''}
@@ -334,13 +416,14 @@ function renderSide(){
 		).join('')+'</div>';
 		if(!sel){$('content').innerHTML=roster+'<div class="empty">위 이름 버튼이나 지도에서 인물을 클릭해 보세요.</div>';return;}
 		const built=(W.buildings||[]).filter(b=>b.by===sel.name);
+		const leftRevive=sel.hp<=0&&sel.deathTurn!=null?Math.max(0,5-(W.turn-sel.deathTurn)):0;
 		const list=(title,arr,cls='card')=>'<h3>'+title+'</h3>'+(arr&&arr.length?arr.slice().reverse().map(t=>`<div class="${cls}">${esc(t)}</div>`).join(''):'<div class="empty">아직 없음</div>');
 		$('content').innerHTML=roster+`
-			<h3>${esc(sel.name)}${sel.hp<=0?' (사망)':''} <span class="badge b-trait">${esc(sel.trait)}</span></h3>
+			<h3>${esc(sel.name)}${sel.hp<=0?` (사망 · 부활까지 ${leftRevive}턴)`:''} <span class="badge b-trait">${esc(sel.trait)}</span></h3>
 			<div class="stat">체력 <meter max="100" low="30" high="60" optimum="90" value="${sel.hp|0}"></meter> ${sel.hp|0}</div>
 			<div class="stat">허기 <meter max="100" low="30" high="60" optimum="90" value="${sel.hunger|0}"></meter> ${sel.hunger|0}</div>
 			<div class="stat">음식: <b>${sel.food||0}</b> · 재료: <b>${sel.mat||0}</b> · 철: <b>${sel.iron||0}</b> · 건물: <b>${built.length}</b></div>
-			<div class="stat">장비: <b>${sel.hasSword?'⚔️ 철검 ':' '}${sel.hasArmor?'🛡️ 철갑옷':' '}${!sel.hasSword&&!sel.hasArmor?'없음':''}</b></div>
+			<div class="stat">장비: <b>${sel.hasSword?'⚔️ 철검 ':''}${sel.hasArmor?'🛡️ 철갑옷':''}${!sel.hasSword&&!sel.hasArmor?'없음':''}</b></div>
 			${list('대화 기록',sel.chatHistory,'speech')}
 			${list('최근 속마음',sel.thoughtHistory,'thought')}
 			${list('장기 기억',sel.memories,'card')}
@@ -348,32 +431,50 @@ function renderSide(){
 	}
 }
 
-async function loadData(){
-	$('status').textContent='불러오는 중...';
+async function loadData(silent=false){
+	if(!silent)$('status').textContent='불러오는 중...';
 	try{
 		const res=await fetch('https://raw.githubusercontent.com/ionseoeoeonnam-cpu/ai-sandbox/main/world_state.json?t='+Date.now());
 		if(!res.ok)throw new Error('HTTP '+res.status);
-		W=await res.json();
-		makeMap(W.seed);drawGround();
+		const nextW=await res.json();
+		if(W&&silent&&nextW.turn===W.turn&&nextW.updatedAt===W.updatedAt)return;
+
+		const oldAgents=W?W.agents:[];
+		const isFirst=!W;
+		W=nextW;
+		if(isFirst){makeMap(W.seed);drawGround();for(const a of W.agents)dispPos[a.name]={x:a.x,y:a.y};}
 		const alive=W.agents.filter(a=>a.hp>0).length;
-		const bCnt=(W.buildings||[]).length;
-		const iCnt=(W.irons||[]).length;
-		$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length} · 건물 ${bCnt} · 철광석 ${iCnt}`;
+		$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length} · 건물 ${(W.buildings||[]).length} · 철광석 ${(W.irons||[]).length}`;
 		$('tAgent').textContent=`인물 (${W.agents.length}명)`;
 		$('status').textContent=W.updatedAt?'업데이트: '+fmtTime(W.updatedAt):'완료';
 		if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
-		renderFilters();resize();renderSide();
+		renderFilters();renderSide();
+		if(isFirst)resize();
+		else startMoveAnim(oldAgents,W.agents);
 	}catch(e){
-		$('status').textContent='불러오기 실패: '+e.message;
+		if(!silent)$('status').textContent='불러오기 실패: '+e.message;
 	}
 }
 
+/* 30초 자동 갱신 타이머 */
+setInterval(()=>{
+	if(!autoOn)return;
+	countdown--;
+	if(countdown<=0){countdown=POLL_SEC;loadData(true);}
+	$('bAuto').textContent=`자동 갱신 ON (${countdown}초)`;
+},1000);
+
+$('bAuto').onclick=()=>{
+	autoOn=!autoOn;countdown=POLL_SEC;
+	$('bAuto').classList.toggle('on',autoOn);
+	$('bAuto').textContent=autoOn?`자동 갱신 ON (${countdown}초)`:'자동 갱신 OFF';
+};
 $('tChron').onclick=()=>{filterKind='all';setTab('chron');};
 $('tTalk').onclick=()=>{filterKind='all';setTab('talk');};
 $('tAgent').onclick=()=>setTab('agent');
 $('bubMode').onchange=e=>{bubMode=e.target.value;render();};
-$('bReload').onclick=loadData;
-loadData();
+$('bReload').onclick=()=>{countdown=POLL_SEC;loadData(false);};
+loadData(false);
 </script>
 </body>
 </html>
