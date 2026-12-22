@@ -353,7 +353,7 @@ function renderSide(){
 async function loadData(){
 	$('status').textContent='불러오는 중...';
 	try{
-		const res=await fetch('./world_state.json?t='+Date.now());
+		const res=await fetch('https://raw.githubusercontent.com/ionseoeoeonnam-cpu/ai-sandbox/main/world_state.json?t='+Date.now());
 		if(!res.ok)throw new Error('HTTP '+res.status);
 		W=await res.json();
 		makeMap(W.seed);drawGround();
