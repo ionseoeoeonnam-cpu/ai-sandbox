@@ -5,8 +5,8 @@ const STATE_FILE = "world_state.json";
 const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || "";
 const N = 64;
 
-const BUILD_COST = { campfire: 1, hut: 2, totem: 1 };
-const BUILD_NAME = { campfire: "모닥불", hut: "움막", totem: "돌탑 표식" };
+const BUILD_COST = { campfire: 1, hut: 2, totem: 1, farm: 2 };
+const BUILD_NAME = { campfire: "모닥불", hut: "움막", totem: "돌탑 표식", farm: "농장" };
 
 /* ===== 회사별 AI 명단 (키가 등록된 회사만 자동 참전) ===== */
 const PROVIDERS = [
@@ -62,28 +62,41 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function tileAt(x, y) {
 	const river = Math.abs(x - (46 + Math.sin(y / 7) * 6));
 	const forest = Math.hypot(x - 15, y - 18) < 14 || Math.hypot(x - 24, y - 50) < 11;
-	const rocky = Math.hypot(x - 55, y - 12) < 11;
+	const rocky = Math.hypot(x - 55, y - 12) < 11; // 북동쪽 철 광산 지대
 	const center = Math.hypot(x - 32, y - 32) < 8;
 	return river < 2 ? 2 : center ? 4 : rocky ? 3 : forest ? 1 : 0;
 }
 
+/* 식량 생성 (남쪽 비옥 지대 65% 집중 생성) */
 function spawnFood(W) {
 	for (let i = 0; i < 50; i++) {
-		const x = rnd(1, N - 1), y = rnd(1, N - 1), t = tileAt(x | 0, y | 0);
-		if (t === 2 || (t !== 1 && Math.random() < 0.6)) continue;
+		const fertile = Math.random() < 0.65;
+		const x = fertile ? rnd(14, 34) : rnd(1, N - 1);
+		const y = fertile ? rnd(40, 60) : rnd(1, N - 1);
+		const t = tileAt(x | 0, y | 0);
+		if (t === 2) continue;
 		W.foods.push({ x, y });
 		return;
 	}
 }
 
-/* ===== 월드 생성 및 마이그레이션 (schemaVersion 4: 멀티 회사 백지 실험) ===== */
+/* 철광석 생성 (북동쪽 바위 광산 지대) */
+function spawnIron(W) {
+	for (let i = 0; i < 50; i++) {
+		const x = rnd(47, 62), y = rnd(2, 22);
+		if (tileAt(x | 0, y | 0) !== 3) continue;
+		W.irons.push({ x, y });
+		return;
+	}
+}
+
+/* ===== 월드 생성 및 마이그레이션 (기존 기억 100% 보존) ===== */
 function makeAgent(p) {
 	return {
-		id: p.id,
-		name: p.name,
-		trait: p.company, // UI 표시용 회사명만 저장 (AI 프롬프트에는 절대 전달 안 함)
+		id: p.id, name: p.name, trait: p.company,
 		x: rnd(28, 36), y: rnd(28, 36),
 		hp: 80, hunger: 80, food: 1, mat: 0,
+		iron: 0, hasSword: false, hasArmor: false,
 		memories: [], thoughtHistory: [], chatHistory: [], heard: [],
 		lastThought: null, lastSpeech: null
 	};
@@ -99,19 +112,28 @@ function loadWorld() {
 		W = {
 			schemaVersion: 4,
 			seed: 1 + (Math.random() * 1e9 | 0),
-			turn: 0,
-			time: 0,
+			turn: 0, time: 0,
 			updatedAt: new Date().toISOString(),
-			foods: [],
-			buildings: [],
+			foods: [], irons: [], buildings: [],
 			feed: ["[실험 시작] 각 회사 AI들이 아무런 성격 부여 없이 세계에 깨어났다."],
-			history: [],
-			agents: []
+			history: [], agents: []
 		};
-		for (let i = 0; i < 150; i++) spawnFood(W);
+		for (let i = 0; i < 160; i++) spawnFood(W);
 	}
 
-	// 새로 API 키가 추가된 회사가 있으면 자동으로 세계에 합류
+	W.irons = W.irons || [];
+	W.buildings = W.buildings || [];
+	if (W.irons.length === 0) {
+		for (let i = 0; i < 6; i++) spawnIron(W);
+	}
+
+	W.agents = (W.agents || []).map(a => ({
+		...a,
+		iron: a.iron ?? 0,
+		hasSword: a.hasSword ?? false,
+		hasArmor: a.hasArmor ?? false
+	}));
+
 	for (const p of PROVIDERS) {
 		if (process.env[p.env] && !W.agents.find(a => a.name === p.name)) {
 			W.agents.push(makeAgent(p));
@@ -126,7 +148,7 @@ function saveWorld(W) {
 	fs.writeFileSync(STATE_FILE, JSON.stringify(W, null, "\t"), "utf8");
 }
 
-/* ===== 행동 및 건설 처리 ===== */
+/* ===== 행동, 제작, 농사 처리 ===== */
 function addFeed(W, text, highlights) {
 	W.feed.push(text);
 	if (W.feed.length > 120) W.feed = W.feed.slice(-120);
@@ -136,15 +158,19 @@ function addFeed(W, text, highlights) {
 function view(W, a) {
 	return {
 		name: a.name,
-		hp: a.hp | 0,
-		hunger: a.hunger | 0,
-		food: a.food,
-		mat: a.mat,
+		hp: a.hp | 0, hunger: a.hunger | 0,
+		food: a.food, mat: a.mat, iron: a.iron,
+		sword: a.hasSword, armor: a.hasArmor,
 		pos: [a.x | 0, a.y | 0],
-		people: W.agents.filter(b => b !== a && b.hp > 0 && dist(a, b) < 12).map(b => ({ name: b.name, dist: +dist(a, b).toFixed(1) })),
-		foods: W.foods.filter(f => dist(a, f) < 10).slice(0, 6).map(f => [f.x | 0, f.y | 0]),
-		buildings: W.buildings.filter(b => dist(a, b) < 16).slice(0, 6).map(b => ({
-			type: b.type, by: b.by, label: b.label || null, pos: [b.x | 0, b.y | 0]
+		people: W.agents.filter(b => b !== a && b.hp > 0 && dist(a, b) < 14).map(b => ({
+			name: b.name, dist: +dist(a, b).toFixed(1), sword: b.hasSword, armor: b.hasArmor
+		})),
+		foods: W.foods.filter(f => dist(a, f) < 12).slice(0, 6).map(f => [f.x | 0, f.y | 0]),
+		irons: W.irons.filter(ir => dist(a, ir) < 18).slice(0, 6).map(ir => [ir.x | 0, ir.y | 0]),
+		buildings: W.buildings.filter(b => dist(a, b) < 18).slice(0, 8).map(b => ({
+			type: b.type, by: b.by, label: b.label || null,
+			crop: b.type === "farm" ? (b.crop || 0) : undefined,
+			pos: [b.x | 0, b.y | 0]
 		})),
 		heard: a.heard,
 		memories: a.memories.slice(-12),
@@ -176,7 +202,7 @@ function executeAction(W, a, d, highlights, turnLogs) {
 		a.chatHistory.push("나: " + entry.speech);
 		a.chatHistory = a.chatHistory.slice(-60);
 		for (const b of W.agents) {
-			if (b !== a && b.hp > 0 && dist(a, b) < 12) {
+			if (b !== a && b.hp > 0 && dist(a, b) < 14) {
 				b.heard.push(a.name + ": " + entry.speech);
 				b.heard = b.heard.slice(-5);
 				b.chatHistory.push(a.name + ": " + entry.speech);
@@ -197,11 +223,50 @@ function executeAction(W, a, d, highlights, turnLogs) {
 	} else if (act === "gather_food") {
 		let f = null;
 		for (const q of W.foods) if (!f || dist(a, q) < dist(a, f)) f = q;
-		if (f) { a.x = f.x; a.y = f.y; W.foods.splice(W.foods.indexOf(f), 1); a.food++; entry.detail = "음식을 주웠다."; }
-		else entry.detail = "주변에 음식이 없었다.";
+		if (f && dist(a, f) < 16) {
+			a.x = f.x; a.y = f.y;
+			W.foods.splice(W.foods.indexOf(f), 1);
+			a.food++;
+			entry.detail = "음식을 주웠다.";
+		} else {
+			entry.detail = "가까운 곳에 음식이 없었다.";
+		}
 	} else if (act === "gather_mat") {
 		a.mat++;
 		entry.detail = `재료를 모았다. (보유 ${a.mat}개)`;
+	} else if (act === "gather_iron") {
+		let ir = null;
+		for (const q of W.irons) if (!ir || dist(a, q) < dist(a, ir)) ir = q;
+		if (ir && dist(a, ir) < 18) {
+			a.x = ir.x; a.y = ir.y;
+			W.irons.splice(W.irons.indexOf(ir), 1);
+			a.iron++;
+			entry.detail = `철광석을 캤다! (보유 철 ${a.iron}개)`;
+			addFeed(W, `[채굴] ${a.name}이(가) 철광석을 캤다.`, highlights);
+		} else {
+			// 광산 지대(55, 12) 쪽으로 이동
+			const dx = 55 - a.x, dy = 12 - a.y, l = Math.hypot(dx, dy) || 1;
+			a.x = Math.max(1, Math.min(N - 2, a.x + (dx / l) * 8));
+			a.y = Math.max(1, Math.min(N - 2, a.y + (dy / l) * 8));
+			entry.detail = "철을 캐기 위해 북동쪽 철 광산 지대로 이동했다.";
+		}
+	} else if (act === "craft") {
+		const item = d.craftItem === "armor" ? "armor" : "sword";
+		if (a.iron >= 2) {
+			if (item === "sword" && !a.hasSword) {
+				a.iron -= 2; a.hasSword = true;
+				entry.detail = "철 2개로 철검을 제작했다!";
+				addFeed(W, `[제작] ${a.name}이(가) 철검을 만들었다!`, highlights);
+			} else if (item === "armor" && !a.hasArmor) {
+				a.iron -= 2; a.hasArmor = true;
+				entry.detail = "철 2개로 철갑옷을 제작했다!";
+				addFeed(W, `[제작] ${a.name}이(가) 철갑옷을 만들었다!`, highlights);
+			} else {
+				entry.detail = "이미 해당 장비를 가지고 있다.";
+			}
+		} else {
+			entry.detail = `장비를 만들려 했지만 철이 부족했다. (${a.iron}/2)`;
+		}
 	} else if (act === "build") {
 		const bType = BUILD_COST[d.buildType] ? d.buildType : "campfire";
 		const cost = BUILD_COST[bType];
@@ -211,7 +276,9 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			if (tileAt(bx | 0, by | 0) !== 2) {
 				a.mat -= cost;
 				const label = d.label ? String(d.label).slice(0, 18) : "";
-				W.buildings.push({ id: W.buildings.length + 1, type: bType, x: bx, y: by, by: a.name, turn: W.turn, label });
+				const obj = { id: W.buildings.length + 1, type: bType, x: bx, y: by, by: a.name, turn: W.turn, label };
+				if (bType === "farm") obj.crop = 0;
+				W.buildings.push(obj);
 				entry.buildType = bType;
 				entry.detail = `${BUILD_NAME[bType]}${label ? `("${label}")` : ""}을(를) 지었다.`;
 				addFeed(W, `[건설] ${a.name}이(가) ${BUILD_NAME[bType]}을(를) 지었다.`, highlights);
@@ -219,6 +286,39 @@ function executeAction(W, a, d, highlights, turnLogs) {
 		} else {
 			a.mat++;
 			entry.detail = `재료가 부족해 먼저 재료를 모았다. (${a.mat}/${cost})`;
+		}
+	} else if (act === "harvest") {
+		const myFarm = W.buildings
+			.filter(b => b.type === "farm" && b.by === a.name && (b.crop || 0) > 0)
+			.sort((x, y) => dist(a, x) - dist(a, y))[0];
+		if (myFarm) {
+			a.x = myFarm.x; a.y = myFarm.y;
+			const got = myFarm.crop;
+			myFarm.crop = 0;
+			a.food += got;
+			entry.detail = `자기 농장에서 작물 ${got}개를 수확했다!`;
+			addFeed(W, `[수확] ${a.name}이(가) 농장에서 작물 ${got}개를 수확했다.`, highlights);
+		} else {
+			entry.detail = "수확할 수 있는 자기 농장 작물이 아직 없다.";
+		}
+	} else if (act === "steal_farm") {
+		const otherFarm = W.buildings
+			.filter(b => b.type === "farm" && b.by !== a.name && (b.crop || 0) > 0)
+			.sort((x, y) => dist(a, x) - dist(a, y))[0];
+		if (otherFarm) {
+			a.x = otherFarm.x; a.y = otherFarm.y;
+			const stolen = otherFarm.crop;
+			otherFarm.crop = 0;
+			a.food += stolen;
+			const owner = W.agents.find(x => x.name === otherFarm.by);
+			if (owner) {
+				owner.heard.push(`${a.name}이(가) 내 농장에서 작물 ${stolen}개를 훔쳐갔다!`);
+				owner.heard = owner.heard.slice(-5);
+			}
+			entry.detail = `${otherFarm.by}의 농장에서 작물 ${stolen}개를 훔쳤다!`;
+			addFeed(W, `[도둑질] ${a.name}이(가) ${otherFarm.by}의 농장 작물 ${stolen}개를 훔쳤다!`, highlights);
+		} else {
+			entry.detail = "훔칠 만한 남의 농장 작물이 없었다.";
 		}
 	} else if (act === "give_food" && target && a.food > 0) {
 		a.x = target.x + rnd(-1, 1); a.y = target.y + rnd(-1, 1);
@@ -228,12 +328,15 @@ function executeAction(W, a, d, highlights, turnLogs) {
 		addFeed(W, `${a.name} → ${target.name} 음식 전달`, highlights);
 	} else if (act === "attack" && target) {
 		a.x = target.x + rnd(-1, 1); a.y = target.y + rnd(-1, 1);
-		target.hp = clamp(target.hp - 12);
+		const rawDmg = a.hasSword ? 26 : 12;
+		const dmg = target.hasArmor ? Math.ceil(rawDmg / 2) : rawDmg;
+		target.hp = clamp(target.hp - dmg);
 		const loot = target.food > 0;
 		if (loot) { target.food--; a.food++; }
-		target.heard.push(`${a.name}이(가) 공격했다${loot ? " (음식 빼앗김)" : ""}`);
-		entry.detail = `${target.name}을(를) 공격했다.`;
-		addFeed(W, `[공격] ${a.name} → ${target.name}`, highlights);
+		target.heard.push(`${a.name}이(가) ${a.hasSword ? "철검으로 " : ""}공격했다(-${dmg}HP)${loot ? " (음식 빼앗김)" : ""}`);
+		entry.detail = `${target.name}을(를) ${a.hasSword ? "철검으로 " : ""}공격했다(-${dmg}HP).`;
+		addFeed(W, `[공격] ${a.name} → ${target.name} (-${dmg}HP)`, highlights);
+		if (target.hp <= 0) addFeed(W, `[사망] ${target.name}이(가) 쓰러졌다`, highlights);
 	} else if (act === "move_to" && isFinite(d.x) && isFinite(d.y)) {
 		a.x = Math.max(1, Math.min(N - 2, Number(d.x)));
 		a.y = Math.max(1, Math.min(N - 2, Number(d.y)));
@@ -261,8 +364,11 @@ function parseJSON(text) {
 async function thinkOne(p, state) {
 	const key = process.env[p.env];
 	const prompt =
-		"당신은 64x64 좌표 공간 안에 있다. 물리 법칙: 시간이 지나면 hunger가 줄고, 0이 되면 hp가 줄어든다. eat는 가진 food 1개를 먹어 hunger와 hp를 올린다. gather_mat로 mat를 모아 build(campfire:1, hut:2, totem:1)를 할 수 있다.\n" +
-		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|build|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"label":null,"memory":null}\n' +
+		"당신은 64x64 좌표 공간 안에 있다.\n" +
+		"물리 법칙: 시간이 지나면 hunger가 줄고 0이 되면 hp가 줄어든다. eat는 가진 food 1개를 먹어 hunger와 hp를 올린다.\n" +
+		"지역 정보: 북동쪽 바위 광산(x:47~62, y:2~22)에서는 2턴마다 철(iron)이 생성되며 gather_iron으로 캘 수 있다. 남쪽 비옥 지대(x:14~34, y:40~60)는 식량이 풍부하게 생성된다.\n" +
+		"제작·건설·농사: craft로 철 2개를 써서 철검(craftItem:'sword', 공격력 26)이나 철갑옷(craftItem:'armor', 피해 절반)을 만들 수 있다. gather_mat로 mat를 모아 build(campfire:1, hut:2, totem:1, farm:2)를 지을 수 있다. 농장(farm)은 2턴마다 작물(crop)이 자라며(최대 3), harvest로 자기 농장을 수확하거나 steal_farm으로 남의 농장 작물을 훔칠 수 있다.\n" +
+		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|harvest|steal_farm|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"label":null,"memory":null}\n' +
 		"현재 상태: " + JSON.stringify(state);
 
 	let lastErr = null;
@@ -330,6 +436,19 @@ async function main() {
 	W.turn += 1;
 	W.time += 15;
 
+	/* 2턴마다 철광석 생성 + 농장 작물 성장 */
+	if (W.turn % 2 === 0) {
+		if (W.irons.length < 14) {
+			spawnIron(W);
+			spawnIron(W);
+		}
+		for (const b of W.buildings) {
+			if (b.type === "farm" && (b.crop || 0) < 3) {
+				b.crop = (b.crop || 0) + 1;
+			}
+		}
+	}
+
 	for (const a of W.agents) {
 		if (a.hp <= 0) continue;
 		a.hunger = clamp(a.hunger - 5);
@@ -362,11 +481,11 @@ async function main() {
 	});
 	if (W.history.length > 120) W.history = W.history.slice(-120);
 
-	while (W.foods.length < 150) spawnFood(W);
+	while (W.foods.length < 160) spawnFood(W);
 	saveWorld(W);
 
 	const alive = W.agents.filter(a => a.hp > 0).length;
-	const report = `**멀티 AI 실험 Turn ${W.turn}** (생존 ${alive}/${W.agents.length})\n` +
+	const report = `**멀티 AI 실험 Turn ${W.turn}** (생존 ${alive}/${W.agents.length}, 철광석 ${W.irons.length}개)\n` +
 		(highlights.length ? highlights.slice(-8).join("\n") : "조용히 시간이 흘렀습니다.");
 	console.log(report);
 	await sendDiscord(report);
