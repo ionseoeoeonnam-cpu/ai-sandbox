@@ -13,7 +13,7 @@ const PROVIDERS = [
 	{
 		id: 0, name: "Gemini", company: "Google",
 		env: "GEMINI_API_KEY", type: "gemini",
-		models: ["gemini-3.5-flash-lite", "gemini-2.5-flash"]
+		models: ["gemini-3.5-flash-lite", "gemini-3.8-flash"]
 	},
 	{
 		id: 1, name: "ChatGPT", company: "OpenAI",
