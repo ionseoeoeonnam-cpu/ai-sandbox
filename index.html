@@ -3,68 +3,66 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>원시의 마음</title>
+<title>원시의 마음 - 관전 연대기</title>
 <style>
 	*{box-sizing:border-box;margin:0}
-	body{overflow:hidden;background:#1d2a24;color:#f1e4c6;font:13px system-ui,sans-serif}
-	canvas{display:block;image-rendering:pixelated;cursor:grab}
-	#bar{position:fixed;inset:0 0 auto;display:flex;gap:6px;align-items:center;padding:5px 8px;background:#3b2a1eee;border-bottom:3px solid #c98b3c;white-space:nowrap;overflow-x:auto}
-	button,select,input{font:inherit;background:#f1e4c6;color:#2b1d12;border:2px solid #1b120b;padding:2px 7px}
-	#panel{position:fixed;top:40px;right:0;bottom:0;width:min(330px,100%);background:#2b1f17f4;border-left:3px solid #c98b3c;padding:12px;overflow:auto;transform:translateX(105%);transition:.2s}
-	#panel.open{transform:none}
-	h3{margin:12px 0 4px;color:#e8b25c}
-	p{padding:3px 0;border-bottom:1px solid #ffffff18}
-	meter{width:70%;height:14px}
-	#feed{position:fixed;left:8px;bottom:8px;width:min(360px,90%);background:#2b1f17dd;border:2px solid #c98b3c;padding:6px}
-	#log{max-height:170px;overflow:auto}
-	dialog{margin:auto;background:#3b2a1e;color:inherit;border:3px solid #c98b3c;padding:16px;width:min(380px,95%)}
-	dialog>*{display:block;width:100%;margin-top:8px}
+	body{height:100vh;display:flex;flex-direction:column;background:#1b2621;color:#f1e4c6;font:13px/1.5 system-ui,sans-serif;overflow:hidden}
+	#bar{display:flex;gap:10px;align-items:center;padding:8px 12px;background:#322319;border-bottom:3px solid #c98b3c;flex-wrap:wrap}
+	#bar button{font:inherit;background:#f1e4c6;color:#2b1d12;border:2px solid #1b120b;padding:3px 10px;cursor:pointer;font-weight:bold}
+	#bar button:hover{background:#ffe8b8}
+	#main{flex:1;display:flex;min-height:0}
+	#mapWrap{flex:1;position:relative;overflow:hidden;background:#1d2a24}
+	canvas{display:block;width:100%;height:100%;image-rendering:pixelated;cursor:grab}
+	#side{width:min(440px,45vw);display:flex;flex-direction:column;background:#261b14;border-left:3px solid #c98b3c}
+	#tabs{display:flex;border-bottom:2px solid #593f2b}
+	#tabs button{flex:1;padding:9px;background:#261b14;color:#cbb893;border:none;cursor:pointer;font:inherit;font-weight:bold}
+	#tabs button.on{background:#3b2a1e;color:#ffd98a;border-bottom:3px solid #c98b3c}
+	#content{flex:1;overflow:auto;padding:12px}
+	.turn{background:#32241a;border:1px solid #5c432e;border-radius:4px;padding:10px;margin-bottom:10px}
+	.turn-hd{display:flex;justify-content:space-between;color:#e8b25c;font-weight:bold;border-bottom:1px solid #ffffff18;padding-bottom:4px;margin-bottom:8px;font-size:12px}
+	.entry{padding:6px 0;border-bottom:1px dashed #ffffff14}
+	.entry:last-child{border:none}
+	.who{color:#ffd98a;font-weight:bold;cursor:pointer;text-decoration:underline}
+	.thought{color:#a8d0e6;margin-top:2px}
+	.speech{color:#fff3d1;background:#453222;padding:3px 7px;border-left:3px solid #e8b25c;margin:4px 0}
+	.detail{color:#cbb893;font-size:12px}
+	.stat{margin:6px 0}
+	meter{width:65%;height:14px;vertical-align:middle}
+	.tag{display:inline-block;padding:1px 6px;background:#453222;border:1px solid #8a643a;font-size:11px;margin-left:4px}
+	h3{color:#e8b25c;margin:12px 0 6px}
+	.card{background:#32241a;padding:8px;margin-bottom:6px;border-left:3px solid #8a643a}
+	@media(max-width:800px){#main{flex-direction:column}#mapWrap{height:45vh}#side{width:100%;flex:1;border-left:none;border-top:3px solid #c98b3c}}
 </style>
 </head>
 <body>
-<canvas id="cv"></canvas>
 <div id="bar">
-	<b id="alive"></b>
-	<select id="speed" title="배속"><option value="0">정지</option><option value="1" selected>1배</option><option value="2">2배</option><option value="4">4배</option></select>
-	<button id="bKey">API 설정</button>
-	<label>사고 간격 <input id="gap" type="number" min="5" max="120" style="width:58px">초</label>
-	<button id="bSave">JSON 저장</button>
-	<button id="bLoad">불러오기</button>
-	<button id="bBub">말풍선 ON</button>
-	<button id="bNew">새 세계</button>
-	<span id="status"></span>
-	<input id="file" type="file" accept=".json" hidden>
+	<b id="title">원시의 마음</b>
+	<span id="meta">불러오는 중...</span>
+	<button id="bReload">최신 기록 새로고침</button>
+	<span id="status" style="margin-left:auto;color:#cbb893;font-size:12px"></span>
 </div>
-<aside id="panel"><button id="bClose">닫기</button><div id="info"></div></aside>
-<div id="feed"><button id="bFeed">소식 접기</button><div id="log"></div></div>
-<dialog id="dlg">
-	<b>Gemini API 설정</b>
-	<input id="key" type="password" placeholder="API 키 (비우면 데모 모드)">
-	<select id="model">
-		<option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (권장)</option>
-		<option value="gemini-2.5-flash">gemini-2.5-flash (3.5 Flash-Lite로 자동 전환)</option>
-		<option value="gemini-3.8-flash">gemini-3.8-flash</option>
-		<option value="gemini-2.0-flash">gemini-2.0-flash (서비스 종료)</option>
-	</select>
-	<button id="bOk">저장</button>
-</dialog>
+<div id="main">
+	<div id="mapWrap"><canvas id="cv"></canvas></div>
+	<aside id="side">
+		<div id="tabs">
+			<button id="tChron" class="on">그동안 있었던 일 (연대기)</button>
+			<button id="tAgent">선택한 인물</button>
+		</div>
+		<div id="content"></div>
+	</aside>
+</div>
 <script>
 'use strict';
 /* ===== 기본 설정 ===== */
-const N=64, T=16, H=12, SAVE='primitiveWorld';
+const N=64, T=16, H=12, D='#20150f';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const rnd=(a,b)=>a+Math.random()*(b-a);
-const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-const clamp=v=>Math.max(0,Math.min(100,v));
-const store={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){$('status').textContent='자동 저장 실패: JSON 저장을 사용하세요'}}};
-const NAMES='아루 모카 타로 누리 카이 소라 바우 미루 다온 루카 하니 토리 나무 별이 곰솔 여울 이든 보리 차돌 새봄'.split(' ');
-const TRAITS='호기심이 많다,다정하고 잘 나눈다,욕심이 많다,겁이 많다,사납고 직설적이다,조용히 관찰한다,수다스럽다,혼자가 편하다,의심이 많다,남을 이끌고 싶어한다'.split(',');
 
-/* ===== 지형 생성 (시드 고정) ===== */
-let W, map=[], props=[];
+let W=null, map=[], props=[], sel=null, tab='chron';
+
+/* ===== 지형 생성 ===== */
 function makeMap(seed){
-	let s=seed;
+	let s=seed||1;
 	const r=()=>(s=(s*16807)%2147483647)/2147483647;
 	map=[];props=[];
 	for(let y=0;y<N;y++){
@@ -84,182 +82,26 @@ function makeMap(seed){
 		}
 	}
 }
-const walkable=(x,y)=>x>=0&&y>=0&&x<N&&y<N&&map[y|0][x|0]!==2||(x>=0&&x<N&&(y|0)%16===8);
 
-/* ===== 월드 상태 & 마이그레이션 ===== */
-function spawnFood(){
-	for(let i=0;i<50;i++){
-		const x=rnd(1,N-1),y=rnd(1,N-1),t=map[y|0][x|0];
-		if(t===2||(t!==1&&Math.random()<.6))continue;
-		return W.foods.push({x,y});
-	}
-}
-function newWorld(){
-	W={schemaVersion:1,seed:1+(Math.random()*1e9|0),time:0,foods:[],feed:[],agents:[]};
-	makeMap(W.seed);
-	W.agents=NAMES.map((name,i)=>({id:i,name,trait:TRAITS[i%10],x:rnd(27,37),y:rnd(27,37),hp:80,hunger:80,food:1}));
-	W=migrateWorld(W);
-	for(let i=0;i<150;i++)spawnFood();
-}
-function migrateWorld(d){
-	if(!d||!Array.isArray(d.agents))throw new Error('월드 파일이 아닙니다');
-	if(d.schemaVersion>1)throw new Error('더 새 버전의 저장 파일입니다');
-	return {...d,schemaVersion:1,seed:d.seed||1,time:d.time||0,foods:d.foods||[],feed:d.feed||[],
-		agents:d.agents.map((a,i)=>({...a,id:a.id??i,name:a.name||'이름'+i,trait:a.trait||TRAITS[i%10],
-			x:a.x??32,y:a.y??32,hp:a.hp??80,hunger:a.hunger??80,food:a.food??0,
-			memories:a.memories||[],thoughtHistory:a.thoughtHistory||[],chatHistory:a.chatHistory||[],
-			heard:a.heard||[],task:a.task||null}))};
-}
-const save=()=>store.set(SAVE,JSON.stringify(W));
-function load(d){
-	const m=migrateWorld(d);
-	W=m;makeMap(W.seed);sel=null;follow=false;$('panel').classList.remove('open');drawGround();drawLog();
-}
-
-/* ===== 행동 실행 ===== */
-const byName=n=>W.agents.find(a=>a.name===n&&a.hp>0);
-function feed(text){W.feed.push(text);W.feed=W.feed.slice(-80);drawLog();}
-function drawLog(){$('log').innerHTML=W.feed.slice().reverse().map(t=>'<p>'+esc(t)+'</p>').join('');}
-function say(a,text){
-	a.speech={text,t:6};
-	a.chatHistory.push('나: '+text);a.chatHistory=a.chatHistory.slice(-60);
-	for(const b of W.agents)if(b!==a&&b.hp>0&&dist(a,b)<7){
-		b.heard.push(a.name+': '+text);b.heard=b.heard.slice(-5);
-		b.chatHistory.push(a.name+': '+text);b.chatHistory=b.chatHistory.slice(-60);
-	}
-	feed(a.name+' “'+text+'”');
-}
-function apply(a,d){
-	if(a.hp<=0||!d)return;
-	if(d.thought){a.think={text:String(d.thought),t:6};a.thoughtHistory.push(String(d.thought));a.thoughtHistory=a.thoughtHistory.slice(-40);}
-	if(d.speech)say(a,String(d.speech).slice(0,120));
-	if(d.memory)a.memories.push(String(d.memory));
-	const act=['move_to','eat','gather_food','give_food','attack','talk','wander','rest'].includes(d.action)?d.action:'wander';
-	const t={act,target:d.target||null,x:d.x==null?NaN:Number(d.x),y:d.y==null?NaN:Number(d.y),t:40};
-	if(act==='wander'||!isFinite(t.x)||!isFinite(t.y)){t.x=a.x+rnd(-7,7);t.y=a.y+rnd(-7,7);}
-	t.x=Math.max(.5,Math.min(N-.5,t.x));t.y=Math.max(.5,Math.min(N-.5,t.y));
-	a.task=t;
-}
-function step(a,p,dt){
-	const d=dist(a,p);
-	if(d<.3)return true;
-	/* 강 건너편이 목표면 가장 가까운 여울(16칸마다)을 거쳐 간다 */
-	const river=y=>46+Math.sin(y/7)*6, fy=Math.floor(a.y/16)*16+8.5, r=river(fy);
-	let q=p;
-	if((a.x>river(a.y))!==(p.x>river(p.y))||map[a.y|0][a.x|0]===2){
-		const off=Math.abs(a.y-fy)>.2;
-		q={x:((off?a.x:p.x)>r?r+3.5:r-3.5),y:fy};
-	}
-	const e=dist(a,q)||1,v=Math.min(e,2.2*dt),dx=(q.x-a.x)/e*v,dy=(q.y-a.y)/e*v;
-	a.left=dx<0;a.moving=true;
-	if(walkable(a.x+dx,a.y+dy)){a.x+=dx;a.y+=dy;}
-	else if(walkable(a.x+dx,a.y))a.x+=dx;
-	else if(walkable(a.x,a.y+dy))a.y+=dy;
-	else a.task=null;
-	return false;
-}
-function run(a,dt){
-	const k=a.task;a.moving=false;
-	if(!k)return;
-	if((k.t-=dt)<0){a.task=null;return;}
-	const o=k.target&&byName(k.target);
-	const done=()=>a.task=null;
-	if(k.act==='eat'){
-		if(a.food>0){a.food--;a.hunger=clamp(a.hunger+30);a.hp=clamp(a.hp+10);feed(a.name+'이(가) 음식을 먹었다');}
-		done();
-	}else if(k.act==='gather_food'){
-		let f=null;
-		for(const q of W.foods)if(!f||dist(a,q)<dist(a,f))f=q;
-		if(!f||dist(a,f)>12){if(step(a,k,dt))done();}
-		else if(step(a,f,dt)){W.foods.splice(W.foods.indexOf(f),1);a.food++;done();}
-	}else if(['give_food','attack','talk'].includes(k.act)){
-		if(!o||o===a||dist(a,o)>12)return done();
-		if(dist(a,o)>1.2){step(a,o,dt);return;}
-		if(k.act==='give_food'&&a.food>0){
-			a.food--;o.food++;feed(a.name+' → '+o.name+' 음식을 나눠줌');
-			o.heard.push(a.name+'이(가) 나에게 음식을 주었다');
-		}else if(k.act==='attack'){
-			o.hp=clamp(o.hp-12);
-			const loot=o.food>0;
-			if(loot){o.food--;a.food++;}
-			o.heard.push(a.name+'이(가) 나를 공격했다'+(loot?' 그리고 음식을 빼앗았다':''));
-			feed(a.name+'이(가) '+o.name+'을(를) 공격!');
-			if(o.hp<=0)feed(o.name+'이(가) 쓰러졌다');
-		}
-		o.heard=o.heard.slice(-5);done();
-	}else if(k.act!=='rest'&&step(a,k,dt))done();
-}
-
-/* ===== AI 두뇌 (비동기 배치 사고) ===== */
-let busy=false,cursor=0,nextThink=1,failUntil=0,epoch=0;
-const apiKey=()=>store.get('geminiKey')||'';
-function demo(a){
-	const action=a.food>0&&a.hunger<65?'eat':(a.hunger<75||a.food<2)?'gather_food':Math.random()<.2?'rest':'wander';
-	apply(a,{action,thought:{eat:'배가 고프다. 가진 걸 먹자.',gather_food:'먹을 것을 찾아봐야겠어.',rest:'잠깐 쉬어가자.',wander:'저쪽엔 뭐가 있을까?'}[action]});
-}
-function view(a){
-	return {name:a.name,trait:a.trait,hp:a.hp|0,hunger:a.hunger|0,food:a.food,pos:[a.x|0,a.y|0],
-		people:W.agents.filter(b=>b!==a&&b.hp>0&&dist(a,b)<9).map(b=>({name:b.name,dist:+dist(a,b).toFixed(1)})),
-		foods:W.foods.filter(f=>dist(a,f)<9).slice(0,6).map(f=>[f.x|0,f.y|0]),
-		heard:a.heard,memories:a.memories.slice(-12),lastThought:a.thoughtHistory.at(-1)||null};
-}
-async function think(){
-	const live=W.agents.filter(a=>a.hp>0);
-	if(!live.length)return;
-	const wait=failUntil-Date.now();
-	if(!apiKey()||wait>0){
-		$('status').textContent=apiKey()?'API 오류, 데모 모드 ('+Math.ceil(wait/1000)+'초 뒤 재시도)':'데모 모드 (API 키 없음)';
-		live.filter(a=>!a.task).forEach(demo);
-		return;
-	}
-	if(busy)return;
-	busy=true;
-	const batch=[];
-	for(let i=0;i<Math.min(5,live.length);i++)batch.push(live[cursor++%live.length]);
-	const my=epoch,world=W,ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),30000);
-	$('status').textContent='AI 생각 중…';
-	const prompt='원시시대 사람들이다. 각자 자신의 성격, 상태, 기억에 따라 독립적으로 생각하고 행동을 자유롭게 정하라. 규칙: 허기는 점점 줄고 0이면 체력이 깎인다. eat는 가진 음식을 먹는다. 친교, 나눔, 약탈, 무리 짓기, 혼자 지내기는 모두 본인 선택이다. 각 인물은 자기 입력 정보만 안다.\n'+
-		'JSON 배열만 출력: [{"name":"","thought":"한국어 1~2문장","speech":null,"action":"move_to|eat|gather_food|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"memory":null}]\n'+
-		'target은 주변 사람 이름, x,y는 move_to 좌표(0~63), memory는 평생 기억할 일만.\n'+JSON.stringify(batch.map(view));
-	try{
-		const res=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+(store.get('geminiModel')||'gemini-3.5-flash-lite')+':generateContent',{
-			method:'POST',signal:ctl.signal,
-			headers:{'Content-Type':'application/json','x-goog-api-key':apiKey()},
-			body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}})});
-		if(!res.ok)throw new Error('HTTP '+res.status);
-		const data=await res.json();
-		const out=JSON.parse(data.candidates[0].content.parts.map(p=>p.text||'').join(''));
-		if(my===epoch&&world===W){
-			for(const d of out){const a=batch.find(b=>b.name===d.name);if(a){a.heard=[];apply(a,d);}}
-			$('status').textContent='Gemini 연결됨';
-		}
-	}catch(e){
-		failUntil=Date.now()+45000;
-		$('status').textContent='API 오류('+e.message+'), 데모 모드';
-	}finally{clearTimeout(timer);busy=false;}
-}
-
-/* ===== 픽셀 아트 스프라이트 ===== */
+/* ===== 픽셀 스프라이트 ===== */
 function sprite(w,h,rects){
 	const c=document.createElement('canvas');c.width=w;c.height=h;
 	const g=c.getContext('2d');
 	for(const [col,x,y,rw,rh] of rects){g.fillStyle=col;g.fillRect(x,y,rw,rh);}
 	return c;
 }
-const D='#20150f';
 const tree=sprite(24,32,[['#0003',4,28,16,4],[D,9,18,7,13],['#8a5a32',10,18,5,12],['#b07a45',10,18,2,12],[D,3,5,19,16],[D,7,1,11,23],['#2f6b3a',4,6,17,14],['#2f6b3a',8,2,9,21],['#4c9148',6,5,10,8],['#79b552',9,4,5,3],['#79b552',6,9,3,3],['#d6483c',16,13,2,2],['#d6483c',7,16,2,2]]);
 const rock=sprite(16,14,[['#0003',1,11,15,3],[D,2,3,12,10],[D,4,1,8,3],['#85847c',3,4,10,8],['#b5b2a4',4,2,7,4],['#5f5e59',3,9,10,3]]);
 const berry=sprite(10,10,[['#0003',1,8,8,2],['#2f6b3a',1,3,8,5],['#4c9148',3,1,4,4],['#e0453a',2,4,2,2],['#e0453a',6,3,2,2],['#ffd1b0',6,3,1,1],['#e0453a',5,6,2,2]]);
 const HIDE=['#c98b3c','#a84f3a','#d8c28f','#6f8a9e','#8d6aa0'],HAIR=['#2a1a10','#6b3b1d','#d9a441','#ddd6c8'];
 const people={};
-function person(id,f){
-	return people[id+'_'+f]||(people[id+'_'+f]=sprite(12,18,[['#0003',1,15,10,3],
+function person(id){
+	return people[id]||(people[id]=sprite(12,18,[['#0003',1,15,10,3],
 		[D,2,0,8,8],[HAIR[id%4],3,1,6,3],['#e0a878',3,3,6,4],[HAIR[id%4],2,2,1,6],[D,4,4,1,1],[D,7,4,1,1],
 		[D,2,7,8,7],[HIDE[id%5],3,8,6,5],['#5a3820',3,10,6,1],['#e0a878',1,8,2,4],['#e0a878',9,8,2,4],
-		['#e0a878',3,13,2,f===1?2:4],['#e0a878',7,13,2,f===2?2:4]]));
+		['#e0a878',3,13,2,4],['#e0a878',7,13,2,4]]));
 }
 
-/* ===== 지면 사전 렌더링 ===== */
 const ground=sprite(N*T,N*H+6,[]);
 function drawGround(){
 	const g=ground.getContext('2d');
@@ -277,132 +119,137 @@ function drawGround(){
 
 /* ===== 카메라 & 입력 ===== */
 const cv=$('cv'),ctx=cv.getContext('2d');
-const cam={x:32*T,y:32*H,z:2};
-let sel=null,follow=false,bubbles=true,drag=null;
-const resize=()=>{cv.width=innerWidth;cv.height=innerHeight;};
-addEventListener('resize',resize);resize();
+const cam={x:32*T,y:32*H,z:1.6};
+let drag=null;
+function resize(){const r=$('mapWrap').getBoundingClientRect();cv.width=r.width;cv.height=r.height;render();}
+addEventListener('resize',resize);
 const toScreen=(x,y)=>[(x-cam.x)*cam.z+cv.width/2,(y-cam.y)*cam.z+cv.height/2];
+
 cv.onpointerdown=e=>{drag={x:e.clientX,y:e.clientY,m:0};cv.setPointerCapture(e.pointerId);};
 cv.onpointermove=e=>{
 	if(!drag)return;
 	const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
 	drag.m+=Math.abs(dx)+Math.abs(dy);drag.x=e.clientX;drag.y=e.clientY;
-	if(drag.m>5){follow=false;cam.x-=dx/cam.z;cam.y-=dy/cam.z;}
+	if(drag.m>5){cam.x-=dx/cam.z;cam.y-=dy/cam.z;render();}
 };
 cv.onpointerup=e=>{
-	if(drag&&drag.m<=5){
-		const hit=W.agents.filter(a=>{const [x,y]=toScreen(a.x*T,a.y*H);return a.hp>0&&Math.abs(e.clientX-x)<8*cam.z+4&&e.clientY>y-18*cam.z-4&&e.clientY<y+6;}).sort((a,b)=>b.y-a.y)[0];
-		if(hit){sel=hit;follow=true;$('panel').classList.add('open');panel();}
+	if(W&&drag&&drag.m<=5){
+		const rect=cv.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
+		const hit=W.agents.filter(a=>{const [x,y]=toScreen(a.x*T,a.y*H);return Math.abs(mx-x)<10*cam.z+4&&my>y-18*cam.z-4&&my<y+8;}).sort((a,b)=>b.y-a.y)[0];
+		if(hit)selectAgent(hit.name);
 	}
 	drag=null;
 };
 cv.onwheel=e=>{
 	e.preventDefault();
-	const z=Math.max(.5,Math.min(8,cam.z*(e.deltaY<0?1.15:1/1.15)));
-	if(!follow){const k=1/cam.z-1/z;cam.x+=(e.clientX-cv.width/2)*k;cam.y+=(e.clientY-cv.height/2)*k;}
-	cam.z=z;
+	const rect=cv.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
+	const z=Math.max(.5,Math.min(6,cam.z*(e.deltaY<0?1.15:1/1.15)));
+	const k=1/cam.z-1/z;cam.x+=(mx-cv.width/2)*k;cam.y+=(my-cv.height/2)*k;cam.z=z;render();
 };
 
-/* ===== 렌더링 ===== */
-function bubble(a,x,y,b,thought){
-	ctx.font='12px system-ui,sans-serif';
-	const lines=b.text.match(/[\s\S]{1,18}/gu).slice(0,4),w=Math.max(...lines.map(l=>ctx.measureText(l).width))+12,h=lines.length*15+8;
-	const bx=Math.round(x-w/2),by=Math.round(y-h-10);
-	ctx.fillStyle=D;ctx.fillRect(bx-2,by,w+4,h);ctx.fillRect(bx,by-2,w,h+4);
-	ctx.fillStyle=thought?'#cfe4ee':'#fff8e6';ctx.fillRect(bx,by,w,h);
-	if(thought){ctx.fillRect(x-4,y-7,5,4);ctx.fillRect(x-1,y-2,3,3);}else ctx.fillRect(x-3,y-h-10+h,6,6);
-	ctx.fillStyle=D;lines.forEach((l,i)=>ctx.fillText(l,bx+6,by+15+i*15));
+function selectAgent(name){
+	if(!W)return;
+	const a=W.agents.find(x=>x.name===name);
+	if(!a)return;
+	sel=a;cam.x=a.x*T;cam.y=a.y*H;
+	setTab('agent');render();
 }
+window.selectAgent=selectAgent;
+
+/* ===== 지도 렌더링 ===== */
 function render(){
-	if(follow&&sel){cam.x=sel.x*T;cam.y=sel.y*H;}
 	ctx.imageSmoothingEnabled=false;
 	ctx.fillStyle='#1d2a24';ctx.fillRect(0,0,cv.width,cv.height);
+	if(!W)return;
 	const put=(img,x,y)=>{const [sx,sy]=toScreen(x-img.width/2,y-img.height+2);ctx.drawImage(img,sx,sy,img.width*cam.z,img.height*cam.z);};
 	const [ox,oy]=toScreen(0,0);
 	ctx.drawImage(ground,ox,oy,ground.width*cam.z,ground.height*cam.z);
-	const list=[...props.map(p=>({y:p.y,d:()=>put(p.k==='tree'?tree:rock,p.x*T,p.y*H)})),
-		...W.foods.map(f=>({y:f.y,d:()=>put(berry,f.x*T,f.y*H)})),
+	const list=[
+		...props.map(p=>({y:p.y,d:()=>put(p.k==='tree'?tree:rock,p.x*T,p.y*H)})),
+		...(W.foods||[]).map(f=>({y:f.y,d:()=>put(berry,f.x*T,f.y*H)})),
 		...W.agents.map(a=>({y:a.y,d:()=>{
 			if(a.hp<=0)return put(rock,a.x*T,a.y*H);
-			put(person(a.id,a.moving?1+(W.time*6&1):0),a.x*T,a.y*H);
+			put(person(a.id),a.x*T,a.y*H);
 			const [x,y]=toScreen(a.x*T,a.y*H);
 			if(a===sel){ctx.strokeStyle='#ffe27a';ctx.lineWidth=2;ctx.strokeRect(x-7*cam.z,y-17*cam.z,14*cam.z,19*cam.z);}
-			if(cam.z>1.3){ctx.font='11px system-ui';ctx.textAlign='center';ctx.fillStyle=D;ctx.fillText(a.name,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(a.name,x,y+12);ctx.textAlign='left';}
-		}}))];
+			if(cam.z>1.1){ctx.font='11px system-ui';ctx.textAlign='center';ctx.fillStyle=D;ctx.fillText(a.name,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(a.name,x,y+12);ctx.textAlign='left';}
+		}}))
+	];
 	list.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
-	if(bubbles&&cam.z>1)for(const a of W.agents){
-		const b=a.speech&&a.speech.t>0?a.speech:a.think&&a.think.t>0?a.think:null;
-		if(b&&a.hp>0){const [x,y]=toScreen(a.x*T,a.y*H-18);bubble(a,x,y,b,b===a.think);}
-	}
 }
 
-/* ===== 패널 & 상단 바 ===== */
-function panel(){
-	if(!sel)return;
-	const list=(title,arr)=>'<h3>'+title+'</h3>'+(arr.slice().reverse().map(t=>'<p>'+esc(t)+'</p>').join('')||'<p>아직 없음</p>');
-	const bar=(n,v)=>'<div>'+n+' <meter max="100" low="30" high="60" optimum="90" value="'+(+v||0)+'"></meter> '+(v|0)+'</div>';
-	$('info').innerHTML='<h3>'+esc(sel.name)+(sel.hp<=0?' (사망)':'')+'</h3><p>'+esc(sel.trait)+'</p>'+bar('체력',sel.hp)+bar('허기',sel.hunger)+'<div>소지 음식 '+(+sel.food||0)+'개</div>'+
-		list('속마음',sel.thoughtHistory)+list('대화 기록',sel.chatHistory)+list('장기 기억',sel.memories);
+/* ===== 우측 연대기 / 인물 정보 UI ===== */
+function fmtTime(iso){
+	if(!iso)return '';
+	const d=new Date(iso);
+	return isNaN(d)?'':d.toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 }
-$('bClose').onclick=()=>{$('panel').classList.remove('open');sel=null;follow=false;};
-$('bFeed').onclick=()=>{const l=$('log');l.hidden=!l.hidden;$('bFeed').textContent=l.hidden?'소식 펼치기':'소식 접기';};
-$('bBub').onclick=()=>{bubbles=!bubbles;$('bBub').textContent='말풍선 '+(bubbles?'ON':'OFF');};
-$('bKey').onclick=()=>{$('key').value=apiKey();$('model').value=store.get('geminiModel')||'gemini-3.5-flash-lite';$('dlg').showModal();};
-$('bOk').onclick=()=>{store.set('geminiKey',$('key').value.trim());store.set('geminiModel',$('model').value);failUntil=0;epoch++;nextThink=0;$('dlg').close();};
-$('gap').value=store.get('thinkGap')||8;
-$('gap').onchange=()=>{$('gap').value=Math.max(5,+$('gap').value||8);store.set('thinkGap',$('gap').value);};
-$('bSave').onclick=()=>{
-	const u=URL.createObjectURL(new Blob([JSON.stringify(W,null,'\t')],{type:'application/json'}));
-	const a=document.createElement('a');a.href=u;a.download='world_state.json';a.click();
-	setTimeout(()=>URL.revokeObjectURL(u),1000);
-};
-$('bLoad').onclick=()=>$('file').click();
-$('file').onchange=async e=>{
-	const f=e.target.files[0];e.target.value='';
-	if(!f)return;
-	try{load(JSON.parse(await f.text()));epoch++;save();}catch(err){alert('불러오기 실패: '+err.message);}
-};
-$('bNew').onclick=()=>{if(confirm('지금 세계를 지우고 새로 시작할까요? 필요하면 먼저 JSON 저장을 하세요.')){epoch++;newWorld();load(W);save();}};
-
-/* ===== 메인 루프 ===== */
-let last=performance.now(),uiT=0,saveT=0;
-function loop(now){
-	const real=Math.min(.1,(now-last)/1000),dt=real*+$('speed').value;
-	last=now;
-	if(dt){
-		W.time+=dt;
-		for(const a of W.agents){
-			if(a.speech)a.speech.t-=real;
-			if(a.think)a.think.t-=real;
-			if(a.hp<=0)continue;
-			a.hunger=clamp(a.hunger-.35*dt);
-			if(!a.hunger)a.hp=clamp(a.hp-.8*dt);
-			if(a.hp<=0){feed(a.name+'이(가) 굶주림이나 상처로 쓰러졌다');continue;}
-			run(a,dt);
+function setTab(t){
+	tab=t;
+	$('tChron').classList.toggle('on',t==='chron');
+	$('tAgent').classList.toggle('on',t==='agent');
+	renderSide();
+}
+function renderSide(){
+	if(!W){$('content').innerHTML='<p>데이터를 불러오는 중...</p>';return;}
+	if(tab==='chron'){
+		const hist=(W.history||[]).slice().reverse();
+		if(!hist.length){
+			const feed=(W.feed||[]).slice().reverse();
+			$('content').innerHTML='<div class="card">아직 턴별 상세 기록이 쌓이기 전입니다. GitHub Actions가 다음 턴을 실행하면 여기에 이야기처럼 쌓입니다.</div>'+
+				feed.map(f=>'<div class="card">'+esc(f)+'</div>').join('');
+			return;
 		}
-		if(W.foods.length<150&&Math.random()<dt*1.5)spawnFood();
-		nextThink-=real;
-		if(nextThink<=0){nextThink=+$('gap').value;think();}
+		$('content').innerHTML=hist.map(h=>`
+			<div class="turn">
+				<div class="turn-hd"><span>Turn ${h.turn} ${h.status&&h.status!=='정상'?'<span class="tag">'+esc(h.status)+'</span>':''}</span><span>${fmtTime(h.at)}</span></div>
+				${h.logs.length?h.logs.map(l=>`
+					<div class="entry">
+						<span class="who" onclick="selectAgent('${esc(l.name)}')">${esc(l.name)}</span>
+						<span class="detail"> — ${esc(l.detail||l.action)}</span>
+						${l.thought?'<div class="thought">속마음: '+esc(l.thought)+'</div>':''}
+						${l.speech?'<div class="speech">“'+esc(l.speech)+'”</div>':''}
+					</div>
+				`).join(''):'<div class="detail">별다른 사건 없이 시간이 흘렀습니다.</div>'}
+			</div>
+		`).join('');
+	}else{
+		if(!sel){$('content').innerHTML='<p>지도에서 인물을 클릭하거나, 연대기에서 이름을 눌러보세요.</p>';return;}
+		const list=(title,arr)=>'<h3>'+title+'</h3>'+(arr&&arr.length?arr.slice().reverse().map(t=>'<div class="card">'+esc(t)+'</div>').join(''):'<div class="detail">아직 없음</div>');
+		$('content').innerHTML=`
+			<h3>${esc(sel.name)}${sel.hp<=0?' (사망)':''} <span class="tag">${esc(sel.trait)}</span></h3>
+			<div class="stat">체력 <meter max="100" low="30" high="60" optimum="90" value="${sel.hp|0}"></meter> ${sel.hp|0}</div>
+			<div class="stat">허기 <meter max="100" low="30" high="60" optimum="90" value="${sel.hunger|0}"></meter> ${sel.hunger|0}</div>
+			<div class="stat">소지 음식: <b>${sel.food||0}개</b></div>
+			${list('장기 기억',sel.memories)}
+			${list('최근 속마음',sel.thoughtHistory)}
+			${list('대화 기록',sel.chatHistory)}
+		`;
 	}
-	uiT+=real;saveT+=real;
-	if(uiT>1){uiT=0;$('alive').textContent='생존 '+W.agents.filter(a=>a.hp>0).length+'/'+W.agents.length;panel();}
-	if(saveT>10){saveT=0;save();}
-	render();
-	requestAnimationFrame(loop);
 }
-addEventListener('beforeunload',save);
 
-/* ===== 시작 ===== */
-(async function init(){
+/* ===== 데이터 불러오기 ===== */
+async function loadData(){
+	$('status').textContent='불러오는 중...';
 	try{
 		const res=await fetch('./world_state.json?t='+Date.now());
-		if(res.ok){load(await res.json());$('speed').value='0';$('status').textContent='GitHub 최신 상태 불러옴';requestAnimationFrame(loop);return;}
-	}catch(e){}
-	const raw=store.get(SAVE);
-	try{if(raw){load(JSON.parse(raw));requestAnimationFrame(loop);return;}}
-	catch(e){store.set(SAVE+'_backup',raw);}
-	newWorld();load(W);requestAnimationFrame(loop);
-})();
+		if(!res.ok)throw new Error('HTTP '+res.status);
+		W=await res.json();
+		makeMap(W.seed);drawGround();
+		const alive=W.agents.filter(a=>a.hp>0).length;
+		$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length}`;
+		$('status').textContent=W.updatedAt?'마지막 업데이트: '+fmtTime(W.updatedAt):'불러오기 완료';
+		if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
+		resize();renderSide();
+	}catch(e){
+		$('status').textContent='불러오기 실패: '+e.message;
+	}
+}
+
+$('tChron').onclick=()=>setTab('chron');
+$('tAgent').onclick=()=>setTab('agent');
+$('bReload').onclick=loadData;
+loadData();
 </script>
 </body>
 </html>
