@@ -30,6 +30,8 @@
 	.act{color:#cbb893;font-size:13px;margin-left:6px}
 	.badge{display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-left:6px;vertical-align:middle}
 	.b-build{background:#d97b29;color:#1b120b}
+	.b-craft{background:#7ea6c4;color:#121e26}
+	.b-steal{background:#c94038;color:#fff}
 	.b-err{background:#7d3328;color:#ffd6cf}
 	.b-trait{background:#453222;color:#e8c98e;border:1px solid #8a643a}
 	.thought{margin-top:6px;padding:7px 10px;background:#1f2e38;border-left:3px solid #6cb4d9;color:#cde8f5;border-radius:0 4px 4px 0;font-size:13.5px}
@@ -66,7 +68,7 @@
 		<div id="tabs">
 			<button id="tChron" class="on">연대기</button>
 			<button id="tTalk">대화·속마음 모아보기</button>
-			<button id="tAgent">인물 (20명)</button>
+			<button id="tAgent">인물</button>
 		</div>
 		<div id="filters"></div>
 		<div id="content"></div>
@@ -74,15 +76,13 @@
 </div>
 <script>
 'use strict';
-/* ===== 기본 설정 ===== */
 const N=64, T=16, H=12, D='#20150f';
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const BNAME={campfire:'모닥불',hut:'움막',totem:'돌탑 표식'};
+const BNAME={campfire:'모닥불',hut:'움막',totem:'돌탑 표식',farm:'농장'};
 
 let W=null, map=[], props=[], sel=null, tab='chron', filterKind='all', filterName='', bubMode='speech';
 
-/* ===== 지형 생성 ===== */
 function makeMap(seed){
 	let s=seed||1;
 	const r=()=>(s=(s*16807)%2147483647)/2147483647;
@@ -105,7 +105,6 @@ function makeMap(seed){
 	}
 }
 
-/* ===== 프로시저럴 픽셀 스프라이트 ===== */
 function sprite(w,h,rects){
 	const c=document.createElement('canvas');c.width=w;c.height=h;
 	const g=c.getContext('2d');
@@ -115,28 +114,21 @@ function sprite(w,h,rects){
 const tree=sprite(24,32,[['#0003',4,28,16,4],[D,9,18,7,13],['#8a5a32',10,18,5,12],['#b07a45',10,18,2,12],[D,3,5,19,16],[D,7,1,11,23],['#2f6b3a',4,6,17,14],['#2f6b3a',8,2,9,21],['#4c9148',6,5,10,8],['#79b552',9,4,5,3],['#79b552',6,9,3,3],['#d6483c',16,13,2,2],['#d6483c',7,16,2,2]]);
 const rock=sprite(16,14,[['#0003',1,11,15,3],[D,2,3,12,10],[D,4,1,8,3],['#85847c',3,4,10,8],['#b5b2a4',4,2,7,4],['#5f5e59',3,9,10,3]]);
 const berry=sprite(10,10,[['#0003',1,8,8,2],['#2f6b3a',1,3,8,5],['#4c9148',3,1,4,4],['#e0453a',2,4,2,2],['#e0453a',6,3,2,2],['#ffd1b0',6,3,1,1],['#e0453a',5,6,2,2]]);
+const ironOre=sprite(14,12,[['#0004',1,9,12,3],[D,2,2,10,9],['#58636e',3,3,8,7],['#8fa4b8',4,4,3,3],['#c9e1f5',5,4,2,1],['#8fa4b8',8,6,2,2]]);
 
-/* 건설 픽셀 스프라이트 (모닥불 / 움막 / 돌탑 표식) */
-const spCampfire=sprite(16,16,[
-	['#0004',2,12,12,3],[D,3,10,10,4],['#6e4323',4,11,8,2],['#915c33',5,10,6,2],
-	['#d94e1f',5,6,6,5],['#f28c28',6,4,4,6],['#ffe066',7,6,2,3]
-]);
-const spHut=sprite(28,26,[
-	['#0004',2,22,24,4],[D,3,12,22,12],[D,6,6,16,8],[D,10,2,8,5],
-	['#9e733b',4,12,20,10],['#b88948',7,7,14,7],['#cfa15b',11,3,6,5],
-	['#755228',4,19,20,3],[D,11,15,6,9],['#362112',12,16,4,8]
-]);
-const spTotem=sprite(14,22,[
-	['#0004',2,19,10,3],[D,3,13,8,7],['#7d7b74',4,14,6,5],
-	[D,4,8,6,6],['#9e9b91',5,9,4,4],[D,5,3,4,6],['#c2beb2',6,4,2,4],['#e8b25c',6,5,2,1]
-]);
+const spCampfire=sprite(16,16,[['#0004',2,12,12,3],[D,3,10,10,4],['#6e4323',4,11,8,2],['#915c33',5,10,6,2],['#d94e1f',5,6,6,5],['#f28c28',6,4,4,6],['#ffe066',7,6,2,3]]);
+const spHut=sprite(28,26,[['#0004',2,22,24,4],[D,3,12,22,12],[D,6,6,16,8],[D,10,2,8,5],['#9e733b',4,12,20,10],['#b88948',7,7,14,7],['#cfa15b',11,3,6,5],['#755228',4,19,20,3],[D,11,15,6,9],['#362112',12,16,4,8]]);
+const spTotem=sprite(14,22,[['#0004',2,19,10,3],[D,3,13,8,7],['#7d7b74',4,14,6,5],[D,4,8,6,6],['#9e9b91',5,9,4,4],[D,5,3,4,6],['#c2beb2',6,4,2,4],['#e8b25c',6,5,2,1]]);
+const spFarmEmpty=sprite(26,18,[['#0003',1,14,24,4],[D,2,3,22,13],['#6b4423',3,4,20,11],['#523217',3,6,20,2],['#523217',3,10,20,2],['#523217',3,13,20,1]]);
+const spFarmRipe=sprite(26,18,[['#0003',1,14,24,4],[D,2,3,22,13],['#6b4423',3,4,20,11],['#523217',3,6,20,2],['#523217',3,10,20,2],['#4c9148',4,3,3,4],['#e8c44a',5,2,2,2],['#4c9148',11,3,3,4],['#e8c44a',12,2,2,2],['#4c9148',18,3,3,4],['#e8c44a',19,2,2,2],['#4c9148',7,8,3,4],['#e8c44a',8,7,2,2],['#4c9148',15,8,3,4],['#e8c44a',16,7,2,2]]);
 
 const HIDE=['#c98b3c','#a84f3a','#d8c28f','#6f8a9e','#8d6aa0'],HAIR=['#2a1a10','#6b3b1d','#d9a441','#ddd6c8'];
 const people={};
-function person(id){
-	return people[id]||(people[id]=sprite(12,18,[['#0003',1,15,10,3],
+function person(id,armor){
+	const k=id+'_'+(armor?1:0);
+	return people[k]||(people[k]=sprite(12,18,[['#0003',1,15,10,3],
 		[D,2,0,8,8],[HAIR[id%4],3,1,6,3],['#e0a878',3,3,6,4],[HAIR[id%4],2,2,1,6],[D,4,4,1,1],[D,7,4,1,1],
-		[D,2,7,8,7],[HIDE[id%5],3,8,6,5],['#5a3820',3,10,6,1],['#e0a878',1,8,2,4],['#e0a878',9,8,2,4],
+		[D,2,7,8,7],[armor?'#9db2c4':HIDE[id%5],3,8,6,5],[armor?'#5d7080':'#5a3820',3,10,6,1],['#e0a878',1,8,2,4],['#e0a878',9,8,2,4],
 		['#e0a878',3,13,2,4],['#e0a878',7,13,2,4]]));
 }
 
@@ -155,9 +147,8 @@ function drawGround(){
 	g.fillStyle='#6b4a2c';g.fillRect(0,N*H,N*T,6);
 }
 
-/* ===== 카메라 & 입력 ===== */
 const cv=$('cv'),ctx=cv.getContext('2d');
-const cam={x:32*T,y:32*H,z:1.6};
+const cam={x:32*T,y:32*H,z:1.5};
 let drag=null;
 function resize(){const r=$('mapWrap').getBoundingClientRect();cv.width=r.width;cv.height=r.height;render();}
 addEventListener('resize',resize);
@@ -194,7 +185,6 @@ function selectAgent(name){
 }
 window.selectAgent=selectAgent;
 
-/* ===== 지도 & 말풍선 렌더링 ===== */
 function drawBubble(x,y,text,isThought){
 	ctx.font='12px system-ui,sans-serif';
 	const short=text.length>32?text.slice(0,31)+'…':text;
@@ -217,6 +207,7 @@ function render(){
 	const list=[
 		...props.map(p=>({y:p.y,d:()=>put(p.k==='tree'?tree:rock,p.x*T,p.y*H)})),
 		...(W.foods||[]).map(f=>({y:f.y,d:()=>put(berry,f.x*T,f.y*H)})),
+		...(W.irons||[]).map(ir=>({y:ir.y,d:()=>put(ironOre,ir.x*T,ir.y*H)})),
 		...(W.buildings||[]).map(b=>({y:b.y,d:()=>{
 			const [x,y]=toScreen(b.x*T,b.y*H);
 			if(b.type==='campfire'){
@@ -224,22 +215,27 @@ function render(){
 				g.addColorStop(0,'rgba(255,170,60,0.35)');g.addColorStop(1,'rgba(255,140,40,0)');
 				ctx.fillStyle=g;ctx.fillRect(x-30*cam.z,y-34*cam.z,60*cam.z,60*cam.z);
 			}
-			const img=b.type==='hut'?spHut:b.type==='totem'?spTotem:spCampfire;
+			const img=b.type==='hut'?spHut:b.type==='totem'?spTotem:b.type==='farm'?((b.crop||0)>0?spFarmRipe:spFarmEmpty):spCampfire;
 			put(img,b.x*T,b.y*H);
 			if(cam.z>1.1){
-				const cap=b.label||BNAME[b.type]||b.type;
+				const cap=b.type==='farm'?`${b.by} 농장(${b.crop||0})`:(b.label||BNAME[b.type]||b.type);
 				ctx.font='11px system-ui';ctx.textAlign='center';
 				ctx.fillStyle=D;ctx.fillText(cap,x+1,y+12);
-				ctx.fillStyle='#ffd98a';ctx.fillText(cap,x,y+11);
+				ctx.fillStyle=b.type==='farm'?'#b8f089':'#ffd98a';ctx.fillText(cap,x,y+11);
 				ctx.textAlign='left';
 			}
 		}})),
 		...W.agents.map(a=>({y:a.y,d:()=>{
 			if(a.hp<=0)return put(rock,a.x*T,a.y*H);
-			put(person(a.id),a.x*T,a.y*H);
+			put(person(a.id,a.hasArmor),a.x*T,a.y*H);
 			const [x,y]=toScreen(a.x*T,a.y*H);
 			if(a===sel){ctx.strokeStyle='#ffe27a';ctx.lineWidth=2;ctx.strokeRect(x-7*cam.z,y-17*cam.z,14*cam.z,19*cam.z);}
-			if(cam.z>1.1){ctx.font='11px system-ui';ctx.textAlign='center';ctx.fillStyle=D;ctx.fillText(a.name,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(a.name,x,y+12);ctx.textAlign='left';}
+			if(cam.z>1.1){
+				const eq=(a.hasSword?'⚔':'')+(a.hasArmor?'🛡':'');
+				const label=a.name+(eq?' '+eq:'');
+				ctx.font='11px system-ui';ctx.textAlign='center';
+				ctx.fillStyle=D;ctx.fillText(label,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(label,x,y+12);ctx.textAlign='left';
+			}
 		}}))
 	];
 	list.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
@@ -253,7 +249,6 @@ function render(){
 	}
 }
 
-/* ===== 우측 UI (연대기 / 대화·속마음 / 인물) ===== */
 function fmtTime(iso){
 	if(!iso)return '';
 	const d=new Date(iso);
@@ -271,7 +266,7 @@ function renderFilters(){
 	if(!W||tab==='agent'){f.style.display='none';return;}
 	f.style.display='flex';
 	const pills=tab==='chron'
-		?[['all','전체'],['speech','대화 있음'],['build','건설'],['event','공격·나눔']]
+		?[['all','전체'],['speech','대화'],['build','건설·농사'],['craft','채굴·제작'],['event','공격·도둑질']]
 		:[['all','대화+속마음'],['speech','대화만'],['thought','속마음만']];
 	const opts='<option value="">모든 인물</option>'+W.agents.map(a=>`<option value="${esc(a.name)}" ${filterName===a.name?'selected':''}>${esc(a.name)}</option>`).join('');
 	f.innerHTML=pills.map(([k,lbl])=>`<button class="pill ${filterKind===k?'on':''}" data-k="${k}">${lbl}</button>`).join('')+`<select id="fWho">${opts}</select>`;
@@ -289,8 +284,9 @@ function renderSide(){
 			const logs=(h.logs||[]).filter(l=>{
 				if(filterName&&l.name!==filterName)return false;
 				if(filterKind==='speech')return !!l.speech;
-				if(filterKind==='build')return l.action==='build'||!!l.buildType;
-				if(filterKind==='event')return ['attack','give_food','death'].includes(l.action);
+				if(filterKind==='build')return ['build','harvest'].includes(l.action)||!!l.buildType;
+				if(filterKind==='craft')return ['gather_iron','craft'].includes(l.action);
+				if(filterKind==='event')return ['attack','steal_farm','give_food','death'].includes(l.action);
 				return true;
 			});
 			if(!logs.length&&(filterName||filterKind!=='all'))return '';
@@ -303,6 +299,8 @@ function renderSide(){
 					<div class="entry">
 						<span class="who" onclick="selectAgent('${esc(l.name)}')">${esc(l.name)}</span>
 						${l.action==='build'?'<span class="badge b-build">건설</span>':''}
+						${l.action==='craft'?'<span class="badge b-craft">제작</span>':''}
+						${l.action==='steal_farm'?'<span class="badge b-steal">도둑질</span>':''}
 						<span class="act">${esc(l.detail||l.action)}</span>
 						${l.thought?'<div class="thought"><b>속마음</b>'+esc(l.thought)+'</div>':''}
 						${l.speech?'<div class="speech"><b>대화</b>“'+esc(l.speech)+'”</div>':''}
@@ -341,7 +339,8 @@ function renderSide(){
 			<h3>${esc(sel.name)}${sel.hp<=0?' (사망)':''} <span class="badge b-trait">${esc(sel.trait)}</span></h3>
 			<div class="stat">체력 <meter max="100" low="30" high="60" optimum="90" value="${sel.hp|0}"></meter> ${sel.hp|0}</div>
 			<div class="stat">허기 <meter max="100" low="30" high="60" optimum="90" value="${sel.hunger|0}"></meter> ${sel.hunger|0}</div>
-			<div class="stat">소지 음식: <b>${sel.food||0}개</b> · 건축 재료: <b>${sel.mat||0}개</b> · 지은 건물: <b>${built.length}개</b></div>
+			<div class="stat">음식: <b>${sel.food||0}</b> · 재료: <b>${sel.mat||0}</b> · 철: <b>${sel.iron||0}</b> · 건물: <b>${built.length}</b></div>
+			<div class="stat">장비: <b>${sel.hasSword?'⚔️ 철검 ':' '}${sel.hasArmor?'🛡️ 철갑옷':' '}${!sel.hasSword&&!sel.hasArmor?'없음':''}</b></div>
 			${list('대화 기록',sel.chatHistory,'speech')}
 			${list('최근 속마음',sel.thoughtHistory,'thought')}
 			${list('장기 기억',sel.memories,'card')}
@@ -349,7 +348,6 @@ function renderSide(){
 	}
 }
 
-/* ===== 데이터 불러오기 ===== */
 async function loadData(){
 	$('status').textContent='불러오는 중...';
 	try{
@@ -359,7 +357,9 @@ async function loadData(){
 		makeMap(W.seed);drawGround();
 		const alive=W.agents.filter(a=>a.hp>0).length;
 		const bCnt=(W.buildings||[]).length;
-		$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length} · 건물 ${bCnt}개`;
+		const iCnt=(W.irons||[]).length;
+		$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length} · 건물 ${bCnt} · 철광석 ${iCnt}`;
+		$('tAgent').textContent=`인물 (${W.agents.length}명)`;
 		$('status').textContent=W.updatedAt?'업데이트: '+fmtTime(W.updatedAt):'완료';
 		if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
 		renderFilters();resize();renderSide();
