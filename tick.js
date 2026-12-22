@@ -9,6 +9,8 @@ const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || "";
 const N = 64;
 const NAMES = "아루 모카 타로 누리 카이 소라 바우 미루 다온 루카 하니 토리 나무 별이 곰솔 여울 이든 보리 차돌 새봄".split(" ");
 const TRAITS = "호기심이 많다,다정하고 잘 나눈다,욕심이 많다,겁이 많다,사납고 직설적이다,조용히 관찰한다,수다스럽다,혼자가 편하다,의심이 많다,남을 이끌고 싶어한다".split(",");
+const BUILD_COST = { campfire: 1, hut: 2, totem: 1 };
+const BUILD_NAME = { campfire: "모닥불", hut: "움막", totem: "돌탑 표식" };
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
@@ -33,22 +35,24 @@ function spawnFood(W) {
 	}
 }
 
-/* ===== 월드 생성 및 불러오기 ===== */
+/* ===== 월드 생성 및 마이그레이션 (기존 기억 100% 보존) ===== */
 function createWorld() {
 	const W = {
-		schemaVersion: 2,
+		schemaVersion: 3,
 		seed: 1 + (Math.random() * 1e9 | 0),
 		turn: 0,
 		time: 0,
 		updatedAt: new Date().toISOString(),
 		foods: [],
+		buildings: [],
 		feed: ["[세계 시작] 20명의 원시인이 깨어났다."],
 		history: [],
 		agents: NAMES.map((name, i) => ({
 			id: i, name, trait: TRAITS[i % 10],
 			x: rnd(27, 37), y: rnd(27, 37),
-			hp: 80, hunger: 80, food: 1,
-			memories: [], thoughtHistory: [], chatHistory: [], heard: [], task: null
+			hp: 80, hunger: 80, food: 1, mat: 0,
+			memories: [], thoughtHistory: [], chatHistory: [], heard: [],
+			lastThought: null, lastSpeech: null, task: null
 		}))
 	};
 	for (let i = 0; i < 150; i++) spawnFood(W);
@@ -58,10 +62,22 @@ function createWorld() {
 function loadWorld() {
 	if (!fs.existsSync(STATE_FILE)) return createWorld();
 	const W = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
-	W.schemaVersion = 2;
+	W.schemaVersion = 3;
 	W.turn = W.turn || 0;
+	W.buildings = W.buildings || [];
 	W.history = W.history || [];
 	W.feed = W.feed || [];
+	W.agents = (W.agents || []).map((a, i) => ({
+		...a,
+		id: a.id ?? i,
+		mat: a.mat ?? 0,
+		memories: a.memories || [],
+		thoughtHistory: a.thoughtHistory || [],
+		chatHistory: a.chatHistory || [],
+		heard: a.heard || [],
+		lastThought: a.lastThought ?? a.thoughtHistory?.at(-1) ?? null,
+		lastSpeech: a.lastSpeech ?? null
+	}));
 	return W;
 }
 
@@ -70,19 +86,22 @@ function saveWorld(W) {
 	fs.writeFileSync(STATE_FILE, JSON.stringify(W, null, "\t"), "utf8");
 }
 
-/* ===== 행동 및 대화 처리 ===== */
+/* ===== 행동 및 건설 처리 ===== */
 function addFeed(W, text, highlights) {
 	W.feed.push(text);
-	if (W.feed.length > 100) W.feed = W.feed.slice(-100);
+	if (W.feed.length > 120) W.feed = W.feed.slice(-120);
 	if (highlights) highlights.push(text);
 }
 
 function view(W, a) {
 	return {
-		name: a.name, trait: a.trait, hp: a.hp | 0, hunger: a.hunger | 0, food: a.food,
+		name: a.name, trait: a.trait, hp: a.hp | 0, hunger: a.hunger | 0, food: a.food, mat: a.mat,
 		pos: [a.x | 0, a.y | 0],
 		people: W.agents.filter(b => b !== a && b.hp > 0 && dist(a, b) < 9).map(b => ({ name: b.name, dist: +dist(a, b).toFixed(1) })),
 		foods: W.foods.filter(f => dist(a, f) < 9).slice(0, 6).map(f => [f.x | 0, f.y | 0]),
+		buildings: W.buildings.filter(b => dist(a, b) < 14).slice(0, 6).map(b => ({
+			type: b.type, by: b.by, label: b.label || null, pos: [b.x | 0, b.y | 0]
+		})),
 		heard: a.heard,
 		memories: a.memories.slice(-12),
 		lastThought: a.thoughtHistory.at(-1) || null
@@ -95,12 +114,14 @@ function executeAction(W, a, d, highlights, turnLogs) {
 	const entry = {
 		name: a.name,
 		thought: d.thought ? String(d.thought) : null,
-		speech: d.speech ? String(d.speech).slice(0, 120) : null,
+		speech: d.speech ? String(d.speech).slice(0, 140) : null,
 		action: d.action || "wander",
+		buildType: null,
 		detail: ""
 	};
 
 	if (entry.thought) {
+		a.lastThought = entry.thought;
 		a.thoughtHistory.push(entry.thought);
 		a.thoughtHistory = a.thoughtHistory.slice(-40);
 	}
@@ -108,10 +129,11 @@ function executeAction(W, a, d, highlights, turnLogs) {
 		a.memories.push(String(d.memory));
 	}
 	if (entry.speech) {
+		a.lastSpeech = entry.speech;
 		a.chatHistory.push("나: " + entry.speech);
 		a.chatHistory = a.chatHistory.slice(-60);
 		for (const b of W.agents) {
-			if (b !== a && b.hp > 0 && dist(a, b) < 8) {
+			if (b !== a && b.hp > 0 && dist(a, b) < 9) {
 				b.heard.push(a.name + ": " + entry.speech);
 				b.heard = b.heard.slice(-5);
 				b.chatHistory.push(a.name + ": " + entry.speech);
@@ -119,6 +141,8 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			}
 		}
 		addFeed(W, `${a.name} "${entry.speech}"`, highlights);
+	} else {
+		a.lastSpeech = null;
 	}
 
 	const act = entry.action;
@@ -140,6 +164,29 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			entry.detail = "주변에서 먹을 것을 주웠다.";
 		} else {
 			entry.detail = "먹을 것을 찾았지만 보이지 않았다.";
+		}
+	} else if (act === "gather_mat") {
+		a.mat++;
+		entry.detail = `주변에서 나뭇가지와 돌을 모았다. (보유 재료 ${a.mat}개)`;
+	} else if (act === "build") {
+		const bType = BUILD_COST[d.buildType] ? d.buildType : "campfire";
+		const cost = BUILD_COST[bType];
+		if (a.mat >= cost) {
+			const bx = Math.max(2, Math.min(N - 3, isFinite(d.x) ? Number(d.x) : a.x + rnd(-1.2, 1.2)));
+			const by = Math.max(2, Math.min(N - 3, isFinite(d.y) ? Number(d.y) : a.y + rnd(-1.2, 1.2)));
+			if (tileAt(bx | 0, by | 0) !== 2) {
+				a.mat -= cost;
+				const label = d.label ? String(d.label).slice(0, 18) : "";
+				W.buildings.push({ id: W.buildings.length + 1, type: bType, x: bx, y: by, by: a.name, turn: W.turn, label });
+				entry.buildType = bType;
+				entry.detail = `${BUILD_NAME[bType]}${label ? `("${label}")` : ""}을(를) 지었다!`;
+				addFeed(W, `[건설] ${a.name}이(가) ${BUILD_NAME[bType]}${label ? ` '${label}'` : ""}을(를) 지었다!`, highlights);
+			} else {
+				entry.detail = "물 위라서 건설하지 못했다.";
+			}
+		} else {
+			a.mat++;
+			entry.detail = `${BUILD_NAME[bType]}을(를) 지으려다 재료가 부족해 재료를 먼저 모았다. (${a.mat}/${cost})`;
 		}
 	} else if (act === "give_food" && target && a.food > 0) {
 		a.x = target.x + rnd(-1, 1); a.y = target.y + rnd(-1, 1);
@@ -179,9 +226,10 @@ async function thinkBatch(W, batch) {
 	if (!API_KEY) throw new Error("GEMINI_API_KEY가 설정되지 않음");
 
 	const prompt =
-		"원시시대 사람들이다. 각자 자신의 성격, 상태, 기억에 따라 독립적으로 생각하고 행동을 자유롭게 정하라. 규칙: 허기는 점점 줄고 0이면 체력이 깎인다. eat는 가진 음식을 먹는다. 친교, 나눔, 약탈, 무리 짓기, 혼자 지내기는 모두 본인 선택이다. 각 인물은 자기 입력 정보만 안다.\n" +
-		'JSON 배열만 출력: [{"name":"","thought":"한국어 1~2문장","speech":null,"action":"move_to|eat|gather_food|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"memory":null}]\n' +
-		"target은 주변 사람 이름, x,y는 move_to 좌표(0~63), memory는 평생 기억할 일만.\n" +
+		"원시시대 사람들이다. 각자 자신의 성격, 상태, 기억에 따라 독립적으로 생각하고 행동을 자유롭게 정하라.\n" +
+		"최소 규칙: 허기는 점점 줄고 0이면 체력이 깎인다. eat는 가진 음식을 먹는다. gather_mat로 재료(mat)를 모아 build로 모닥불(campfire, 재료1), 움막(hut, 재료2), 돌탑 표식(totem, 재료1)을 원하는 곳에 지을 수 있다. 친교, 나눔, 약탈, 건축, 거점 만들기, 혼자 살기는 모두 본인 선택이다. 각 인물은 자기 입력 정보만 안다.\n" +
+		'JSON 배열만 출력: [{"name":"","thought":"한국어 1~2문장","speech":null,"action":"move_to|eat|gather_food|gather_mat|build|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"label":null,"memory":null}]\n' +
+		"target은 주변 사람 이름, buildType은 build일 때 campfire|hut|totem, label은 건물에 붙일 짧은 이름(선택), memory는 평생 기억할 일만.\n" +
 		JSON.stringify(batch.map(a => view(W, a)));
 
 	let lastErr = null;
@@ -216,7 +264,7 @@ async function sendDiscord(msg) {
 	if (!WEBHOOK_URL) return;
 	await fetch(WEBHOOK_URL, {
 		method: "POST",
-		headers: { "Content-Type": "application/json" },
+		headers: { "Content-Type": "application/json", "Content-Type": "application/json" },
 		body: JSON.stringify({ content: msg.slice(0, 1900) })
 	});
 }
@@ -240,7 +288,7 @@ async function main() {
 		if (a.hunger === 0) a.hp = clamp(a.hp - 10);
 		if (a.hp <= 0) {
 			addFeed(W, `[사망] ${a.name}이(가) 굶주림으로 쓰러졌다`, highlights);
-			turnLogs.push({ name: a.name, thought: null, speech: null, action: "death", detail: "굶주림으로 쓰러졌다." });
+			turnLogs.push({ name: a.name, thought: null, speech: null, action: "death", buildType: null, detail: "굶주림으로 쓰러졌다." });
 		}
 	}
 
@@ -266,13 +314,13 @@ async function main() {
 		status: apiStatus,
 		logs: turnLogs
 	});
-	if (W.history.length > 100) W.history = W.history.slice(-100);
+	if (W.history.length > 120) W.history = W.history.slice(-120);
 
 	while (W.foods.length < 150) spawnFood(W);
 	saveWorld(W);
 
 	const survivors = W.agents.filter(a => a.hp > 0).length;
-	const report = `**원시의 마음 Turn ${W.turn}** (생존 ${survivors}/${W.agents.length})\n` +
+	const report = `**원시의 마음 Turn ${W.turn}** (생존 ${survivors}/${W.agents.length}, 건물 ${W.buildings.length}개)\n` +
 		(highlights.length ? highlights.slice(-8).join("\n") : "조용히 시간이 흘렀습니다.");
 	console.log(report);
 	await sendDiscord(report);
