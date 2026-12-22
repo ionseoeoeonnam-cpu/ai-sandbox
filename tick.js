@@ -6,6 +6,14 @@ const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || "";
 const N = 64;
 const REVIVE_TURNS = 5;
 const BED_REVIVE_TURNS = 2;
+const MAX_FOOD_BASE = 160;
+const MAX_FOOD_CUT = 48; // 실제 70% 감소 (160 -> 48), AI에게는 90% 감소로 공지
+const MAX_SHEEP = 12;
+const SHEEP_SPAWN_INTERVAL = 10;
+const SHEEP_GROW_TURNS = 5;
+const SHEEP_YIELD_COOLDOWN = 2;
+const SOLDIER_COST_MAT = 1;
+const SOLDIER_COST_IRON = 1;
 
 const BUILD_COST = { campfire: 1, hut: 2, totem: 1, farm: 2, wall: 1, door: 1, chest: 2, bed: 2 };
 const BUILD_HP = { campfire: 20, hut: 50, totem: 20, farm: 25, wall: 40, door: 30, chest: 35, bed: 30 };
@@ -73,16 +81,20 @@ function tileAt(x, y) {
 	return river < 2 ? 2 : center ? 4 : rocky ? 3 : forest ? 1 : 0;
 }
 
-function isBlocked(W, x, y, agentName) {
-	for (const b of W.buildings) {
-		if (b.type === "wall" && Math.hypot(b.x - x, b.y - y) < 1.15) return true;
-		if (b.type === "door" && b.by !== agentName && Math.hypot(b.x - x, b.y - y) < 1.15) return true;
+function isBlocked(W, x, y, agentName, blockAllBuildings) {
+	for (const b of (W.buildings || [])) {
+		if (blockAllBuildings) {
+			if (Math.hypot(b.x - x, b.y - y) < 1.35) return true;
+		} else {
+			if (b.type === "wall" && Math.hypot(b.x - x, b.y - y) < 1.15) return true;
+			if (b.type === "door" && b.by !== agentName && Math.hypot(b.x - x, b.y - y) < 1.15) return true;
+		}
 	}
 	return false;
 }
 
 /* 벽/문 충돌을 체크하며 이동 + 이동 거리만큼 배고픔 감소 */
-function moveEntity(W, ent, tx, ty, maxStep, agentName) {
+function moveEntity(W, ent, tx, ty, maxStep, agentName, blockAllBuildings = false) {
 	const clX = Math.max(1, Math.min(N - 2, tx));
 	const clY = Math.max(1, Math.min(N - 2, ty));
 	const dx = clX - ent.x, dy = clY - ent.y;
@@ -94,7 +106,7 @@ function moveEntity(W, ent, tx, ty, maxStep, agentName) {
 	for (let i = 1; i <= steps; i++) {
 		const nx = ent.x + (dx / total) * (limit * (i / steps));
 		const ny = ent.y + (dy / total) * (limit * (i / steps));
-		if (isBlocked(W, nx, ny, agentName)) { blocked = true; break; }
+		if (isBlocked(W, nx, ny, agentName, blockAllBuildings)) { blocked = true; break; }
 		curX = nx; curY = ny;
 	}
 	const moved = Math.hypot(curX - ent.x, curY - ent.y);
@@ -156,6 +168,35 @@ function spawnWolf(W) {
 	}
 }
 
+function spawnSheep(W, pos = null, isBaby = false) {
+	if (W.sheep.length >= MAX_SHEEP) return null;
+	if (pos) {
+		const x = Math.max(2, Math.min(N - 3, pos.x + rnd(-1.5, 1.5)));
+		const y = Math.max(2, Math.min(N - 3, pos.y + rnd(-1.5, 1.5)));
+		if (tileAt(x | 0, y | 0) !== 2 && !isBlocked(W, x, y, null, true)) {
+			const s = {
+				id: "sh" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+				x, y, hp: isBaby ? 15 : 25, isBaby: !!isBaby, age: 0,
+				lastYieldTurn: -99, breedCooldown: 4, fleeFrom: null
+			};
+			W.sheep.push(s);
+			return s;
+		}
+	}
+	for (let i = 0; i < 50; i++) {
+		const x = rnd(4, N - 4), y = rnd(4, N - 4);
+		if (tileAt(x | 0, y | 0) === 2 || isBlocked(W, x, y, null, true)) continue;
+		const s = {
+			id: "sh" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+			x, y, hp: isBaby ? 15 : 25, isBaby: !!isBaby, age: 0,
+			lastYieldTurn: -99, breedCooldown: 3, fleeFrom: null
+		};
+		W.sheep.push(s);
+		return s;
+	}
+	return null;
+}
+
 function findFarthestSpot(W, self) {
 	const others = W.agents.filter(b => b !== self && b.hp > 0);
 	let best = { x: 32, y: 32 }, bestScore = -1;
@@ -200,11 +241,12 @@ function loadWorld() {
 			turn: 0, time: 0, isNight: false,
 			updatedAt: new Date().toISOString(),
 			leaseOwner: null, leaseUntil: null, leaseHeartbeat: null,
-			foods: [], irons: [], buildings: [], wolves: [], smokes: [],
+			foods: [], irons: [], buildings: [], wolves: [], sheep: [], soldiers: [], droppedMats: [], smokes: [],
+			foodCutStartTurn: 5,
 			feed: ["[실험 시작] 각 회사 AI들이 아무런 성격 부여 없이 세계에 깨어났다."],
 			history: [], agents: []
 		};
-		for (let i = 0; i < 160; i++) spawnFood(W);
+		for (let i = 0; i < MAX_FOOD_BASE; i++) spawnFood(W);
 	}
 
 	W.irons = W.irons || [];
@@ -214,7 +256,11 @@ function loadWorld() {
 		inv: b.type === "chest" ? (b.inv || { food: 0, mat: 0, iron: 0 }) : b.inv
 	}));
 	W.wolves = W.wolves || [];
+	W.sheep = W.sheep || [];
+	W.soldiers = W.soldiers || [];
+	W.droppedMats = W.droppedMats || [];
 	W.smokes = W.smokes || [];
+	W.foodCutStartTurn = W.foodCutStartTurn ?? (W.turn + 5);
 	W.isNight = !!W.isNight;
 	W.leaseOwner = W.leaseOwner ?? null;
 	W.leaseUntil = W.leaseUntil ?? null;
@@ -255,7 +301,9 @@ function addFeed(W, text, highlights) {
 function view(W, a) {
 	return {
 		name: a.name,
-		timeOfDay: W.isNight ? "밤(늑대 출몰)" : "낮",
+		turn: W.turn,
+		foodCutStartTurn: W.foodCutStartTurn,
+		timeOfDay: W.isNight ? "밤(늑대 출몰·양 수면)" : "낮(양 활동)",
 		hp: a.hp | 0, hunger: a.hunger | 0,
 		food: a.food, mat: a.mat, iron: a.iron,
 		sword: a.hasSword, armor: a.hasArmor,
@@ -265,6 +313,17 @@ function view(W, a) {
 		})),
 		wolves: W.wolves.filter(w => dist(a, w) < 18).map(w => ({
 			pos: [w.x | 0, w.y | 0], hp: w.hp, dist: +dist(a, w).toFixed(1)
+		})),
+		sheep: (W.sheep || []).filter(s => dist(a, s) < 18).slice(0, 8).map(s => ({
+			pos: [s.x | 0, s.y | 0], hp: s.hp, isBaby: !!s.isBaby,
+			canYield: !s.isBaby && (W.turn - (s.lastYieldTurn ?? -99) >= SHEEP_YIELD_COOLDOWN),
+			dist: +dist(a, s).toFixed(1)
+		})),
+		soldiers: (W.soldiers || []).filter(s => dist(a, s) < 18).slice(0, 8).map(s => ({
+			owner: s.owner, pos: [s.x | 0, s.y | 0], hp: s.hp, dist: +dist(a, s).toFixed(1)
+		})),
+		droppedMats: (W.droppedMats || []).filter(m => dist(a, m) < 14).slice(0, 6).map(m => ({
+			pos: [m.x | 0, m.y | 0], amount: m.amount
 		})),
 		foods: W.foods.filter(f => dist(a, f) < 12).slice(0, 6).map(f => [f.x | 0, f.y | 0]),
 		irons: W.irons.filter(ir => dist(a, ir) < 18).slice(0, 6).map(ir => [ir.x | 0, ir.y | 0]),
@@ -337,8 +396,99 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			} else entry.detail = "벽에 막혀 음식에 닿지 못했다.";
 		} else entry.detail = "가까운 곳에 음식이 없었다.";
 	} else if (act === "gather_mat") {
-		a.mat++;
-		entry.detail = `재료를 모았다. (보유 ${a.mat}개)`;
+		let dm = null;
+		for (const q of (W.droppedMats || [])) if (!dm || dist(a, q) < dist(a, dm)) dm = q;
+		if (dm && dist(a, dm) < 14) {
+			const res = moveEntity(W, a, dm.x, dm.y, 14, a.name);
+			applyMoveHunger(a, res.moved);
+			if (dist(a, dm) < 2.2) {
+				W.droppedMats.splice(W.droppedMats.indexOf(dm), 1);
+				const got = dm.amount || 1;
+				a.mat += got;
+				entry.detail = `떨어진 재료 ${got}개를 주웠다! (보유 ${a.mat}개)`;
+			} else {
+				a.mat++;
+				entry.detail = `벽에 막혀 떨어진 재료를 못 주워 주변 재료를 모았다. (보유 ${a.mat}개)`;
+			}
+		} else {
+			a.mat++;
+			entry.detail = `재료를 모았다. (보유 ${a.mat}개)`;
+		}
+	} else if (act === "spawn_soldier") {
+		if (a.mat >= SOLDIER_COST_MAT && a.iron >= SOLDIER_COST_IRON) {
+			a.mat -= SOLDIER_COST_MAT;
+			a.iron -= SOLDIER_COST_IRON;
+			const sx = Math.max(2, Math.min(N - 3, a.x + rnd(-1.2, 1.2)));
+			const sy = Math.max(2, Math.min(N - 3, a.y + rnd(-1.2, 1.2)));
+			W.soldiers = W.soldiers || [];
+			W.soldiers.push({
+				id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5),
+				owner: a.name, x: sx, y: sy, hp: 60, maxHp: 60, lastAction: "배치됨"
+			});
+			entry.detail = `재료 ${SOLDIER_COST_MAT}개와 철 ${SOLDIER_COST_IRON}개로 자동 병사를 생성했다!`;
+			addFeed(W, `[병사] ${a.name}이(가) 자동 병사를 소환했다!`, highlights);
+		} else {
+			entry.detail = `병사 생성에 재료 1개와 철 1개가 필요하다. (재료 ${a.mat}/1, 철 ${a.iron}/1)`;
+		}
+	} else if (act === "milk_sheep") {
+		const s = (W.sheep || [])
+			.filter(sh => !sh.isBaby && (W.turn - (sh.lastYieldTurn ?? -99) >= SHEEP_YIELD_COOLDOWN))
+			.sort((x, y) => dist(a, x) - dist(a, y))[0];
+		if (s && dist(a, s) < 16) {
+			const res = moveEntity(W, a, s.x, s.y, 14, a.name);
+			applyMoveHunger(a, res.moved);
+			if (dist(a, s) < 3) {
+				s.lastYieldTurn = W.turn;
+				a.food += 1;
+				entry.detail = "양을 죽이지 않고 식량 1개를 얻었다!";
+				addFeed(W, `[목축] ${a.name}이(가) 양에게서 식량 1개를 얻었다.`, highlights);
+			} else entry.detail = "장애물에 막혀 양에게 닿지 못했다.";
+		} else {
+			entry.detail = "식량을 얻을 수 있는 성체 양(2턴 쿨타임 완료)이 주변에 없었다.";
+		}
+	} else if (act === "lure_sheep") {
+		const s = (W.sheep || []).sort((x, y) => dist(a, x) - dist(a, y))[0];
+		if (!s || dist(a, s) >= 18) {
+			entry.detail = "주변에 유인할 양이 없었다.";
+		} else if (a.food <= 0) {
+			entry.detail = "양을 유인하려면 식량(food)이 필요하다.";
+		} else {
+			const tx = isFinite(d.x) ? Number(d.x) : a.x;
+			const ty = isFinite(d.y) ? Number(d.y) : a.y;
+			const rawDist = Math.hypot(tx - s.x, ty - s.y);
+			const maxPossibleMove = a.food * 6; // 식량 1개당 최대 6칸 유인
+			const moveLimit = Math.min(rawDist, maxPossibleMove, 14);
+			const res = moveEntity(W, s, tx, ty, moveLimit, null, true);
+			const usedFood = Math.min(a.food, Math.max(1, Math.ceil(res.moved / 6)));
+			if (res.moved > 0.1) {
+				a.food -= usedFood;
+				entry.detail = `식량 ${usedFood}개를 소모해 양을 ${res.moved.toFixed(1)}칸 유인했다!${res.blocked ? " (건물에 막힘)" : ""}`;
+				addFeed(W, `[유인] ${a.name}이(가) 식량 ${usedFood}개로 양을 유인했다.`, highlights);
+			} else {
+				entry.detail = res.blocked ? "건물에 막혀 양을 유인할 수 없었다." : "양이 이미 목표 위치에 있다.";
+			}
+		}
+	} else if (act === "attack_sheep") {
+		const s = (W.sheep || []).sort((x, y) => dist(a, x) - dist(a, y))[0];
+		if (s && dist(a, s) < 16) {
+			const res = moveEntity(W, a, s.x, s.y, 12, a.name);
+			applyMoveHunger(a, res.moved);
+			a.hunger = clamp(a.hunger - 8);
+			const dmg = a.hasSword ? 26 : 12;
+			s.hp -= dmg;
+			if (s.hp <= 0) {
+				W.sheep.splice(W.sheep.indexOf(s), 1);
+				a.food += 2;
+				entry.detail = "양을 잡아 고기(음식 2개)를 얻었다.";
+				addFeed(W, `[사냥] ${a.name}이(가) 양을 잡았다.`, highlights);
+			} else {
+				s.fleeFrom = { x: a.x, y: a.y };
+				const dx = s.x - a.x, dy = s.y - a.y, l = Math.hypot(dx, dy) || 1;
+				moveEntity(W, s, s.x + (dx / l) * 10, s.y + (dy / l) * 10, 10, null, true);
+				entry.detail = `양을 공격했다(-${dmg}HP). 놀란 양이 도망쳤다!`;
+				addFeed(W, `[도망] ${a.name}에게 맞은 양이 도망쳤다!`, highlights);
+			}
+		} else entry.detail = "주변에 공격할 양이 없었다.";
 	} else if (act === "gather_iron") {
 		let ir = null;
 		for (const q of W.irons) if (!ir || dist(a, q) < dist(a, ir)) ir = q;
@@ -437,11 +587,22 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			if (bTarget.hp <= 0) {
 				W.buildings.splice(W.buildings.indexOf(bTarget), 1);
 				let lootTxt = "";
+				if (bTarget.by !== a.name) {
+					const cost = BUILD_COST[bTarget.type] || 1;
+					const dropAmt = Math.max(1, Math.ceil(cost / 2));
+					W.droppedMats = W.droppedMats || [];
+					W.droppedMats.push({
+						x: Math.max(1, Math.min(N - 2, bTarget.x + rnd(-0.6, 0.6))),
+						y: Math.max(1, Math.min(N - 2, bTarget.y + rnd(-0.6, 0.6))),
+						amount: dropAmt
+					});
+					lootTxt += ` (재료 ${dropAmt}개 드랍)`;
+				}
 				if (bTarget.type === "chest" && bTarget.inv) {
 					a.food += bTarget.inv.food || 0;
 					a.mat += bTarget.inv.mat || 0;
 					a.iron += bTarget.inv.iron || 0;
-					lootTxt = ` (상자 약탈: 음식${bTarget.inv.food || 0} 재료${bTarget.inv.mat || 0} 철${bTarget.inv.iron || 0})`;
+					lootTxt += ` (상자 약탈: 음식${bTarget.inv.food || 0} 재료${bTarget.inv.mat || 0} 철${bTarget.inv.iron || 0})`;
 				}
 				entry.detail = `${bTarget.by}의 ${BUILD_NAME[bTarget.type]}을(를) 부쉈다!${lootTxt}`;
 				addFeed(W, `[파괴] ${a.name}이(가) ${bTarget.by}의 ${BUILD_NAME[bTarget.type]}을(를) 파괴했다!${lootTxt}`, highlights);
@@ -503,6 +664,7 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			const rawDmg = a.hasSword ? 26 : 12;
 			const dmg = target.hasArmor ? Math.ceil(rawDmg / 2) : rawDmg;
 			target.hp = clamp(target.hp - dmg);
+			target.lastAttacker = a.name;
 			const loot = target.food > 0;
 			if (loot) { target.food--; a.food++; }
 			target.heard.push(`${a.name}이(가) ${a.hasSword ? "철검으로 " : ""}공격했다(-${dmg}HP)${loot ? " (음식 빼앗김)" : ""}`);
@@ -550,12 +712,17 @@ function parseJSON(text) {
 /* ===== 회사별 API 호출 ===== */
 async function thinkOne(p, state) {
 	const key = process.env[p.env];
+	const cutTurn = state.foodCutStartTurn ?? 90;
 	const prompt =
 		"당신은 64x64 좌표 공간 안에 있다.\n" +
 		"물리 법칙: 가만히 있으면 배고픔(hunger)이 줄지 않지만, 이동 거리에 비례해 배고픔이 줄고 전투/파괴 시 배고픔이 -8 빠르게 줄어든다. hunger가 0이면 hp가 깎인다. eat는 food 1개로 hunger+30, hp+10. 죽으면 모든 소지품과 장비가 초기화되고 음식이 떨어지며, 침대(bed)가 있으면 2턴 뒤 침대에서, 없으면 5턴 뒤 가장 먼 곳에서 부활한다.\n" +
 		"밤과 늑대: 5턴마다 밤이 오며 늑대(wolves)가 나타나 캐릭터를 추격·공격한다. attack_wolf로 늑대를 죽이면 음식 2개를 얻는다.\n" +
+		`[중요 공지] ${cutTurn}턴부터 맵에 나오는 야생 열매(food)의 양이 90% 줄어든다! 생존을 위해 농장(farm)과 양(sheep) 목축을 서둘러 준비하라.\n` +
+		"병사(soldier): spawn_soldier로 재료 1개+철 1개를 사용해 자동 병사를 생성할 수 있다. 병사는 주인을 위해 공격·방어·채집(주변 음식/철을 주인에게 전달)을 자동으로 수행한다.\n" +
+		"건물 파괴 드랍: 남이 만든 건물을 break로 부수면 건설 재료의 절반이 바닥에 떨어진다(droppedMats). gather_mat로 떨어진 재료를 주울 수 있다.\n" +
+		"양(sheep): 10턴마다 맵에 랜덤으로 등장(최대 12마리 제한)하는 아침형 몬스터(낮에만 활동, 밤에는 수면)다. 양은 건물을 넘지 못하며, 맞으면(attack_sheep) 도망간다. 성체 양끼리 뭉쳐 있으면 새끼 양을 낳고 새끼 양은 5턴 뒤에 성체로 자란다. milk_sheep으로 죽이지 않고 2턴마다 식량 1개를 얻을 수 있다. lure_sheep으로 식량(food)을 들고 거리에 따라 식량을 소모하며 양을 원하는 좌표(x,y)로 유인할 수 있다.\n" +
 		"지역/제작/건설: 북동쪽 광산(x:47~62,y:2~22)에서 gather_iron으로 철을 캐고 craft로 철검(sword)/철갑옷(armor) 제작(철2). 남쪽(x:14~34,y:40~60)은 식량이 풍부. gather_mat로 재료를 모아 build(campfire:1, hut:2, totem:1, farm:2, wall:1, door:1, chest:2, bed:2) 가능. 벽(wall)은 모두 통과 불가, 문(door)은 주인만 통과 가능. 상자(chest)는 주인만 store/take(item:'food'|'mat'|'iron', amount) 가능하며 타인이 break로 부수면 내용물 약탈. 벽·문·침대도 break로 파괴 가능. smokes에 하늘의 연기 메시지가 보이면 자유롭게 반응할 수 있다.\n" +
-		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|store|take|break|harvest|steal_farm|give_food|attack|attack_wolf|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"item":null,"amount":null,"label":null,"memory":null}\n' +
+		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|spawn_soldier|store|take|break|harvest|steal_farm|milk_sheep|lure_sheep|attack_sheep|give_food|attack|attack_wolf|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"item":null,"amount":null,"label":null,"memory":null}\n' +
 		"현재 상태: " + JSON.stringify(state);
 
 	let lastErr = null;
@@ -674,6 +841,25 @@ async function main() {
 		for (const b of W.buildings) if (b.type === "farm" && (b.crop || 0) < 3) b.crop = (b.crop || 0) + 1;
 	}
 
+	/* 4-1. 10턴마다 양 랜덤 스폰 (최대 개체수 제한) */
+	if (W.turn % SHEEP_SPAWN_INTERVAL === 0 && W.sheep.length < MAX_SHEEP) {
+		let spawned = 0;
+		for (let i = 0; i < 2; i++) {
+			if (spawnSheep(W)) spawned++;
+		}
+		if (spawned > 0) {
+			addFeed(W, `[양] 초원에 양 ${spawned}마리가 나타났다! (총 ${W.sheep.length}/${MAX_SHEEP}마리)`, highlights);
+			turnLogs.push({ name: "세계", thought: null, speech: null, action: "sheep_spawn", buildType: null, detail: `맵에 양 ${spawned}마리가 랜덤 출현했다.` });
+		}
+	}
+
+	/* 4-2. 열매 70% 감소 적용 (AI에게는 90% 감소로 공지) */
+	if (W.foodCutStartTurn != null && W.turn === W.foodCutStartTurn && W.foods.length > MAX_FOOD_CUT) {
+		W.foods = W.foods.sort(() => Math.random() - 0.5).slice(0, MAX_FOOD_CUT);
+		addFeed(W, `[기근] 야생 열매가 크게 줄어들었다! (잔여 ${W.foods.length}개)`, highlights);
+		turnLogs.push({ name: "세계", thought: null, speech: null, action: "food_cut", buildType: null, detail: "공지된 대로 야생 열매의 양이 급감했다!" });
+	}
+
 	/* 5. AI 행동 */
 	const errors = [];
 	const order = [...PROVIDERS].sort(() => Math.random() - 0.5);
@@ -693,20 +879,131 @@ async function main() {
 		}
 	}
 
+	/* 5-1. 병사 자동 AI 행동 (방어 / 공격 / 채집) */
+	W.soldiers = (W.soldiers || []).filter(s => s.hp > 0);
+	for (const s of W.soldiers) {
+		const owner = W.agents.find(a => a.name === s.owner);
+		if (!owner) continue;
+		const nearWolf = W.wolves.filter(w => dist(s, w) < 14 || (owner.hp > 0 && dist(owner, w) < 10)).sort((x, y) => dist(s, x) - dist(s, y))[0];
+		const attacker = owner.lastAttacker ? W.agents.find(a => a.name === owner.lastAttacker && a.hp > 0 && dist(owner, a) < 12) : null;
+		if (nearWolf) {
+			moveEntity(W, s, nearWolf.x, nearWolf.y, 8, s.owner);
+			if (dist(s, nearWolf) < 3) {
+				nearWolf.hp -= 16;
+				s.lastAction = "늑대 공격";
+				if (nearWolf.hp <= 0) {
+					W.wolves.splice(W.wolves.indexOf(nearWolf), 1);
+					owner.food += 2;
+					addFeed(W, `[병사] ${s.owner}의 병사가 늑대를 처치해 식량 2개를 얻었다!`, highlights);
+					turnLogs.push({ name: `${s.owner}의 병사`, thought: null, speech: null, action: "soldier_attack", buildType: null, detail: `주인을 지키며 늑대를 처치하고 식량 2개를 전달했다.` });
+				} else {
+					turnLogs.push({ name: `${s.owner}의 병사`, thought: null, speech: null, action: "soldier_attack", buildType: null, detail: `늑대를 공격했다(-16HP, 남은 체력 ${nearWolf.hp}).` });
+				}
+			}
+		} else if (attacker) {
+			moveEntity(W, s, attacker.x, attacker.y, 8, s.owner);
+			if (dist(s, attacker) < 3) {
+				const dmg = attacker.hasArmor ? 7 : 14;
+				attacker.hp = clamp(attacker.hp - dmg);
+				attacker.heard.push(`${s.owner}의 병사가 나를 공격했다(-${dmg}HP)!`);
+				attacker.heard = attacker.heard.slice(-5);
+				s.lastAction = `${attacker.name} 반격`;
+				addFeed(W, `[병사] ${s.owner}의 병사가 ${attacker.name}을(를) 반격했다(-${dmg}HP)!`, highlights);
+				if (attacker.hp <= 0) handleDeath(W, attacker, `${s.owner}의 병사에게 쓰러졌다.`, highlights, turnLogs);
+			}
+		} else {
+			const nearFood = W.foods.filter(f => dist(s, f) < 14).sort((x, y) => dist(s, x) - dist(s, y))[0];
+			const nearIron = W.irons.filter(ir => dist(s, ir) < 14).sort((x, y) => dist(s, x) - dist(s, y))[0];
+			if (nearIron && dist(s, nearIron) <= (nearFood ? dist(s, nearFood) : 999)) {
+				moveEntity(W, s, nearIron.x, nearIron.y, 7, s.owner);
+				if (dist(s, nearIron) < 2.2) {
+					W.irons.splice(W.irons.indexOf(nearIron), 1);
+					owner.iron = (owner.iron || 0) + 1;
+					s.lastAction = "철 채집";
+					turnLogs.push({ name: `${s.owner}의 병사`, thought: null, speech: null, action: "soldier_gather", buildType: null, detail: `철광석을 채집해 ${s.owner}에게 전달했다.` });
+				}
+			} else if (nearFood) {
+				moveEntity(W, s, nearFood.x, nearFood.y, 7, s.owner);
+				if (dist(s, nearFood) < 2.2) {
+					W.foods.splice(W.foods.indexOf(nearFood), 1);
+					owner.food = (owner.food || 0) + 1;
+					s.lastAction = "음식 채집";
+					turnLogs.push({ name: `${s.owner}의 병사`, thought: null, speech: null, action: "soldier_gather", buildType: null, detail: `음식을 채집해 ${s.owner}에게 전달했다.` });
+				}
+			} else if (owner.hp > 0 && dist(s, owner) > 4) {
+				moveEntity(W, s, owner.x + rnd(-2, 2), owner.y + rnd(-2, 2), 6, s.owner);
+				s.lastAction = "주인 호위";
+			}
+		}
+	}
+
+	/* 5-2. 양 자동 행동 (아침형, 성장, 번식, 도망, 건물 통과 불가) */
+	W.sheep = W.sheep || [];
+	const babiesToSpawn = [];
+	for (const s of W.sheep) {
+		if (s.isBaby) {
+			s.age = (s.age || 0) + 1;
+			if (s.age >= SHEEP_GROW_TURNS) {
+				s.isBaby = false;
+				s.hp = 25;
+				addFeed(W, `[양] 새끼 양이 다 자라 성체 양이 되었다!`, highlights);
+			}
+		}
+		if ((s.breedCooldown || 0) > 0) s.breedCooldown -= 1;
+		if (W.isNight) continue; // 아침형: 밤에는 수면
+
+		if (s.fleeFrom) {
+			const dx = s.x - s.fleeFrom.x, dy = s.y - s.fleeFrom.y, l = Math.hypot(dx, dy) || 1;
+			moveEntity(W, s, s.x + (dx / l) * 8, s.y + (dy / l) * 8, 8, null, true);
+			s.fleeFrom = null;
+			continue;
+		}
+		if (!s.isBaby && (s.breedCooldown || 0) <= 0 && W.sheep.length + babiesToSpawn.length < MAX_SHEEP) {
+			const mate = W.sheep.find(o => o !== s && !o.isBaby && (o.breedCooldown || 0) <= 0 && dist(s, o) <= 5);
+			if (mate) {
+				s.breedCooldown = 6;
+				mate.breedCooldown = 6;
+				babiesToSpawn.push({ x: (s.x + mate.x) / 2, y: (s.y + mate.y) / 2 });
+			}
+		}
+		moveEntity(W, s, s.x + rnd(-4, 4), s.y + rnd(-4, 4), 4, null, true);
+	}
+	for (const pos of babiesToSpawn) {
+		if (spawnSheep(W, pos, true)) {
+			addFeed(W, `[양] 뭉쳐있던 양들이 새끼 양을 낳았다! (${SHEEP_GROW_TURNS}턴 뒤 성장)`, highlights);
+			turnLogs.push({ name: "양", thought: null, speech: null, action: "sheep_breed", buildType: null, detail: `새끼 양이 태어났다! (${SHEEP_GROW_TURNS}턴 뒤 성장)` });
+		}
+	}
+
 	/* 6. 밤 늑대 추격 및 공격 */
 	if (W.isNight && W.wolves.length > 0) {
 		for (const w of W.wolves) {
-			const prey = W.agents.filter(a => a.hp > 0).sort((x, y) => dist(w, x) - dist(w, y))[0];
-			if (!prey) break;
-			moveEntity(W, w, prey.x, prey.y, 7, null);
-			if (dist(w, prey) < 2.8) {
-				const dmg = prey.hasArmor ? 7 : 14;
-				prey.hp = clamp(prey.hp - dmg);
-				prey.heard.push(`늑대가 나를 공격했다(-${dmg}HP)!`);
-				prey.heard = prey.heard.slice(-5);
-				addFeed(W, `[늑대] 늑대가 ${prey.name}을(를) 물어뜯었다(-${dmg}HP)!`, highlights);
-				turnLogs.push({ name: "늑대", thought: null, speech: null, action: "wolf", buildType: null, detail: `${prey.name}을(를) 추격해 공격했다(-${dmg}HP).` });
-				if (prey.hp <= 0) handleDeath(W, prey, "늑대에게 당해 쓰러졌다.", highlights, turnLogs);
+			const targets = [
+				...W.agents.filter(a => a.hp > 0).map(a => ({ kind: "agent", ref: a })),
+				...W.soldiers.filter(s => s.hp > 0).map(s => ({ kind: "soldier", ref: s }))
+			].sort((x, y) => dist(w, x.ref) - dist(w, y.ref));
+			const pick = targets[0];
+			if (!pick) break;
+			moveEntity(W, w, pick.ref.x, pick.ref.y, 7, null);
+			if (dist(w, pick.ref) < 2.8) {
+				if (pick.kind === "soldier") {
+					const s = pick.ref;
+					s.hp -= 14;
+					addFeed(W, `[늑대] 늑대가 ${s.owner}의 병사를 공격했다(-14HP)!`, highlights);
+					if (s.hp <= 0) {
+						W.soldiers.splice(W.soldiers.indexOf(s), 1);
+						addFeed(W, `[전사] ${s.owner}의 병사가 늑대에게 쓰러졌다.`, highlights);
+					}
+				} else {
+					const prey = pick.ref;
+					const dmg = prey.hasArmor ? 7 : 14;
+					prey.hp = clamp(prey.hp - dmg);
+					prey.heard.push(`늑대가 나를 공격했다(-${dmg}HP)!`);
+					prey.heard = prey.heard.slice(-5);
+					addFeed(W, `[늑대] 늑대가 ${prey.name}을(를) 물어뜯었다(-${dmg}HP)!`, highlights);
+					turnLogs.push({ name: "늑대", thought: null, speech: null, action: "wolf", buildType: null, detail: `${prey.name}을(를) 추격해 공격했다(-${dmg}HP).` });
+					if (prey.hp <= 0) handleDeath(W, prey, "늑대에게 당해 쓰러졌다.", highlights, turnLogs);
+				}
 			}
 		}
 	}
@@ -723,7 +1020,8 @@ async function main() {
 		}))
 	});
 
-	while (W.foods.length < 160) spawnFood(W);
+	const maxFood = (W.foodCutStartTurn != null && W.turn >= W.foodCutStartTurn) ? MAX_FOOD_CUT : MAX_FOOD_BASE;
+	while (W.foods.length < maxFood) spawnFood(W);
 	saveWorld(W);
 
 	const alive = W.agents.filter(a => a.hp > 0).length;

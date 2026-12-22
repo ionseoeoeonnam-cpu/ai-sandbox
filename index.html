@@ -165,6 +165,8 @@
 <script>
 'use strict';
 const N=64, T=16, H=12, D='#20150f', POLL_SEC=30, REVIVE_TURNS=5, BED_REVIVE_TURNS=2;
+const MAX_FOOD_BASE=160, MAX_FOOD_CUT=48, MAX_SHEEP=12, SHEEP_SPAWN_INTERVAL=10, SHEEP_GROW_TURNS=5, SHEEP_YIELD_COOLDOWN=2;
+const SOLDIER_COST_MAT=1, SOLDIER_COST_IRON=1;
 const LEASE_MS=10*60*1000;
 const CFG_KEY='primitive_ai_rt_cfg_v1';
 const SESSION_ID='browser-'+((window.crypto&&crypto.randomUUID)?crypto.randomUUID().slice(0,8):Math.random().toString(36).slice(2,10));
@@ -202,14 +204,17 @@ function tileAt(x,y){
 	const center=Math.hypot(x-32,y-32)<8;
 	return river<2?2:center?4:rocky?3:forest?1:0;
 }
-function isBlocked(w,x,y,agentName){
+function isBlocked(w,x,y,agentName,blockAllBuildings){
 	for(const b of (w.buildings||[])){
-		if(b.type==='wall'&&Math.hypot(b.x-x,b.y-y)<1.15)return true;
-		if(b.type==='door'&&b.by!==agentName&&Math.hypot(b.x-x,b.y-y)<1.15)return true;
+		if(blockAllBuildings){if(Math.hypot(b.x-x,b.y-y)<1.35)return true;}
+		else{
+			if(b.type==='wall'&&Math.hypot(b.x-x,b.y-y)<1.15)return true;
+			if(b.type==='door'&&b.by!==agentName&&Math.hypot(b.x-x,b.y-y)<1.15)return true;
+		}
 	}
 	return false;
 }
-function moveEntity(w,ent,tx,ty,maxStep,agentName){
+function moveEntity(w,ent,tx,ty,maxStep,agentName,blockAllBuildings=false){
 	const clX=Math.max(1,Math.min(N-2,tx)),clY=Math.max(1,Math.min(N-2,ty));
 	const dx=clX-ent.x,dy=clY-ent.y,total=Math.hypot(dx,dy);
 	if(total<0.05)return {moved:0,blocked:false};
@@ -218,7 +223,7 @@ function moveEntity(w,ent,tx,ty,maxStep,agentName){
 	let curX=ent.x,curY=ent.y,blocked=false;
 	for(let i=1;i<=steps;i++){
 		const nx=ent.x+(dx/total)*(limit*(i/steps)),ny=ent.y+(dy/total)*(limit*(i/steps));
-		if(isBlocked(w,nx,ny,agentName)){blocked=true;break;}
+		if(isBlocked(w,nx,ny,agentName,blockAllBuildings)){blocked=true;break;}
 		curX=nx;curY=ny;
 	}
 	const moved=Math.hypot(curX-ent.x,curY-ent.y);
@@ -240,6 +245,19 @@ function handleDeath(w,a,reason,hl,logs){
 function spawnFood(w){for(let i=0;i<50;i++){const f=Math.random()<0.65;const x=f?rnd(14,34):rnd(1,N-1),y=f?rnd(40,60):rnd(1,N-1);if(tileAt(x|0,y|0)===2)continue;w.foods.push({x,y});return;}}
 function spawnIron(w){for(let i=0;i<50;i++){const x=rnd(47,62),y=rnd(2,22);if(tileAt(x|0,y|0)!==3)continue;w.irons.push({x,y});return;}}
 function spawnWolf(w){for(let i=0;i<50;i++){const x=rnd(4,N-4),y=rnd(4,N-4);if(tileAt(x|0,y|0)===2||isBlocked(w,x,y,null))continue;w.wolves.push({id:'w'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),x,y,hp:40});return;}}
+function spawnSheep(w,pos=null,isBaby=false){
+	w.sheep=w.sheep||[];if(w.sheep.length>=MAX_SHEEP)return null;
+	if(pos){
+		const x=Math.max(2,Math.min(N-3,pos.x+rnd(-1.5,1.5))),y=Math.max(2,Math.min(N-3,pos.y+rnd(-1.5,1.5)));
+		if(tileAt(x|0,y|0)!==2&&!isBlocked(w,x,y,null,true)){const s={id:'sh'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),x,y,hp:isBaby?15:25,isBaby:!!isBaby,age:0,lastYieldTurn:-99,breedCooldown:4,fleeFrom:null};w.sheep.push(s);return s;}
+	}
+	for(let i=0;i<50;i++){
+		const x=rnd(4,N-4),y=rnd(4,N-4);
+		if(tileAt(x|0,y|0)===2||isBlocked(w,x,y,null,true))continue;
+		const s={id:'sh'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),x,y,hp:isBaby?15:25,isBaby:!!isBaby,age:0,lastYieldTurn:-99,breedCooldown:3,fleeFrom:null};w.sheep.push(s);return s;
+	}
+	return null;
+}
 function findFarthestSpot(w,self){
 	const others=w.agents.filter(b=>b!==self&&b.hp>0);let best={x:32,y:32},bestS=-1;
 	for(let y=3;y<N-3;y+=3)for(let x=3;x<N-3;x+=3){
@@ -284,11 +302,15 @@ function parseJSON(text){
 }
 function viewForAI(w,a){
 	return {
-		name:a.name,timeOfDay:w.isNight?'밤(늑대 출몰)':'낮',
+		name:a.name,turn:w.turn,foodCutStartTurn:w.foodCutStartTurn??90,
+		timeOfDay:w.isNight?'밤(늑대 출몰·양 수면)':'낮(양 활동)',
 		hp:a.hp|0,hunger:a.hunger|0,food:a.food,mat:a.mat,iron:a.iron||0,sword:!!a.hasSword,armor:!!a.hasArmor,
 		pos:[a.x|0,a.y|0],
 		people:w.agents.filter(b=>b!==a&&b.hp>0&&dist(a,b)<14).map(b=>({name:b.name,dist:+dist(a,b).toFixed(1),sword:!!b.hasSword,armor:!!b.hasArmor})),
 		wolves:(w.wolves||[]).filter(v=>dist(a,v)<18).map(v=>({pos:[v.x|0,v.y|0],hp:v.hp,dist:+dist(a,v).toFixed(1)})),
+		sheep:(w.sheep||[]).filter(s=>dist(a,s)<18).slice(0,8).map(s=>({pos:[s.x|0,s.y|0],hp:s.hp,isBaby:!!s.isBaby,canYield:!s.isBaby&&(w.turn-(s.lastYieldTurn??-99)>=SHEEP_YIELD_COOLDOWN),dist:+dist(a,s).toFixed(1)})),
+		soldiers:(w.soldiers||[]).filter(s=>dist(a,s)<18).slice(0,8).map(s=>({owner:s.owner,pos:[s.x|0,s.y|0],hp:s.hp,dist:+dist(a,s).toFixed(1)})),
+		droppedMats:(w.droppedMats||[]).filter(m=>dist(a,m)<14).slice(0,6).map(m=>({pos:[m.x|0,m.y|0],amount:m.amount})),
 		foods:(w.foods||[]).filter(f=>dist(a,f)<12).slice(0,6).map(f=>[f.x|0,f.y|0]),
 		irons:(w.irons||[]).filter(ir=>dist(a,ir)<18).slice(0,6).map(ir=>[ir.x|0,ir.y|0]),
 		buildings:(w.buildings||[]).filter(b=>dist(a,b)<18).slice(0,10).map(b=>({
@@ -327,8 +349,48 @@ function executeAction(w,a,d,hl,logs){
 			if(dist(a,f)<2){w.foods.splice(w.foods.indexOf(f),1);a.food++;entry.detail='음식을 주웠다.';}
 			else entry.detail='벽에 막혀 음식에 닿지 못했다.';
 		}else entry.detail='가까운 곳에 음식이 없었다.';
-	}else if(act==='gather_mat'){a.mat=(a.mat||0)+1;entry.detail=`재료를 모았다. (보유 ${a.mat}개)`;}
-	else if(act==='gather_iron'){
+	}else if(act==='gather_mat'){
+		let dm=null;for(const q of (w.droppedMats||[]))if(!dm||dist(a,q)<dist(a,dm))dm=q;
+		if(dm&&dist(a,dm)<14){
+			const r=moveEntity(w,a,dm.x,dm.y,14,a.name);applyMoveHunger(a,r.moved);
+			if(dist(a,dm)<2.2){w.droppedMats.splice(w.droppedMats.indexOf(dm),1);const g=dm.amount||1;a.mat=(a.mat||0)+g;entry.detail=`떨어진 재료 ${g}개를 주웠다! (보유 ${a.mat}개)`;}
+			else{a.mat=(a.mat||0)+1;entry.detail=`재료를 모았다. (보유 ${a.mat}개)`;}
+		}else{a.mat=(a.mat||0)+1;entry.detail=`재료를 모았다. (보유 ${a.mat}개)`;}
+	}else if(act==='spawn_soldier'){
+		if((a.mat||0)>=SOLDIER_COST_MAT&&(a.iron||0)>=SOLDIER_COST_IRON){
+			a.mat-=SOLDIER_COST_MAT;a.iron-=SOLDIER_COST_IRON;
+			w.soldiers=w.soldiers||[];
+			w.soldiers.push({id:'s'+Date.now().toString(36)+Math.random().toString(36).slice(2,5),owner:a.name,x:Math.max(2,Math.min(N-3,a.x+rnd(-1.2,1.2))),y:Math.max(2,Math.min(N-3,a.y+rnd(-1.2,1.2))),hp:60,maxHp:60,lastAction:'배치됨'});
+			entry.detail='재료 1개와 철 1개로 자동 병사를 생성했다!';addFeed(w,`[병사] ${a.name}이(가) 자동 병사를 소환했다!`,hl);
+		}else entry.detail=`병사 생성에 재료 1개와 철 1개가 필요하다. (재료 ${a.mat||0}/1, 철 ${a.iron||0}/1)`;
+	}else if(act==='milk_sheep'){
+		const s=(w.sheep||[]).filter(sh=>!sh.isBaby&&(w.turn-(sh.lastYieldTurn??-99)>=SHEEP_YIELD_COOLDOWN)).sort((x,y)=>dist(a,x)-dist(a,y))[0];
+		if(s&&dist(a,s)<16){
+			const r=moveEntity(w,a,s.x,s.y,14,a.name);applyMoveHunger(a,r.moved);
+			if(dist(a,s)<3){s.lastYieldTurn=w.turn;a.food+=1;entry.detail='양을 죽이지 않고 식량 1개를 얻었다!';addFeed(w,`[목축] ${a.name} 양에게서 식량 1개 획득`,hl);}
+			else entry.detail='장애물에 막혀 양에게 닿지 못했다.';
+		}else entry.detail='식량을 얻을 수 있는 성체 양(2턴 쿨타임 완료)이 주변에 없었다.';
+	}else if(act==='lure_sheep'){
+		const s=(w.sheep||[]).sort((x,y)=>dist(a,x)-dist(a,y))[0];
+		if(!s||dist(a,s)>=18)entry.detail='주변에 유인할 양이 없었다.';
+		else if((a.food||0)<=0)entry.detail='양을 유인하려면 식량(food)이 필요하다.';
+		else{
+			const tx=isFinite(d.x)?Number(d.x):a.x,ty=isFinite(d.y)?Number(d.y):a.y;
+			const rawDist=Math.hypot(tx-s.x,ty-s.y),moveLimit=Math.min(rawDist,a.food*6,14);
+			const r=moveEntity(w,s,tx,ty,moveLimit,null,true);
+			const used=Math.min(a.food,Math.max(1,Math.ceil(r.moved/6)));
+			if(r.moved>0.1){a.food-=used;entry.detail=`식량 ${used}개로 양을 ${r.moved.toFixed(1)}칸 유인했다!${r.blocked?' (건물에 막힘)':''}`;addFeed(w,`[유인] ${a.name} 식량 ${used}개로 양 유인`,hl);}
+			else entry.detail=r.blocked?'건물에 막혀 양을 유인할 수 없었다.':'양이 이미 목표 위치에 있다.';
+		}
+	}else if(act==='attack_sheep'){
+		const s=(w.sheep||[]).sort((x,y)=>dist(a,x)-dist(a,y))[0];
+		if(s&&dist(a,s)<16){
+			const r=moveEntity(w,a,s.x,s.y,12,a.name);applyMoveHunger(a,r.moved);a.hunger=clamp(a.hunger-8);
+			const dmg=a.hasSword?26:12;s.hp-=dmg;
+			if(s.hp<=0){w.sheep.splice(w.sheep.indexOf(s),1);a.food+=2;entry.detail='양을 잡아 고기(음식 2개)를 얻었다.';addFeed(w,`[사냥] ${a.name} 양 처치`,hl);}
+			else{s.fleeFrom={x:a.x,y:a.y};const dx=s.x-a.x,dy=s.y-a.y,l=Math.hypot(dx,dy)||1;moveEntity(w,s,s.x+(dx/l)*10,s.y+(dy/l)*10,10,null,true);entry.detail=`양을 공격했다(-${dmg}HP). 놀란 양이 도망쳤다!`;addFeed(w,`[도망] ${a.name}에게 맞은 양 도망!`,hl);}
+		}else entry.detail='주변에 공격할 양이 없었다.';
+	}else if(act==='gather_iron'){
 		let ir=null;for(const q of w.irons)if(!ir||dist(a,q)<dist(a,ir))ir=q;
 		if(ir&&dist(a,ir)<18){
 			const r=moveEntity(w,a,ir.x,ir.y,18,a.name);applyMoveHunger(a,r.moved);
@@ -385,7 +447,13 @@ function executeAction(w,a,d,hl,logs){
 			if(bt.hp<=0){
 				w.buildings.splice(w.buildings.indexOf(bt),1);
 				let loot='';
-				if(bt.type==='chest'&&bt.inv){a.food+=bt.inv.food||0;a.mat+=bt.inv.mat||0;a.iron+=bt.inv.iron||0;loot=` (약탈: 음식${bt.inv.food||0} 재료${bt.inv.mat||0} 철${bt.inv.iron||0})`;}
+				if(bt.by!==a.name){
+					const dropAmt=Math.max(1,Math.ceil((BUILD_COST[bt.type]||1)/2));
+					w.droppedMats=w.droppedMats||[];
+					w.droppedMats.push({x:Math.max(1,Math.min(N-2,bt.x+rnd(-0.6,0.6))),y:Math.max(1,Math.min(N-2,bt.y+rnd(-0.6,0.6))),amount:dropAmt});
+					loot+=` (재료 ${dropAmt}개 드랍)`;
+				}
+				if(bt.type==='chest'&&bt.inv){a.food+=bt.inv.food||0;a.mat+=bt.inv.mat||0;a.iron+=bt.inv.iron||0;loot+=` (약탈: 음식${bt.inv.food||0} 재료${bt.inv.mat||0} 철${bt.inv.iron||0})`;}
 				entry.detail=`${bt.by}의 ${BNAME[bt.type]}을(를) 부쉈다!${loot}`;
 				addFeed(w,`[파괴] ${a.name}이(가) ${bt.by}의 ${BNAME[bt.type]}을(를) 파괴했다!${loot}`,hl);
 			}else entry.detail=`${bt.by}의 ${BNAME[bt.type]}을(를) 공격했다. (남은 내구도 ${bt.hp})`;
@@ -422,7 +490,7 @@ function executeAction(w,a,d,hl,logs){
 		if(dist(a,target)<3){
 			a.hunger=clamp(a.hunger-8);
 			const raw=a.hasSword?26:12,dmg=target.hasArmor?Math.ceil(raw/2):raw;
-			target.hp=clamp(target.hp-dmg);
+			target.hp=clamp(target.hp-dmg);target.lastAttacker=a.name;
 			const loot=target.food>0;if(loot){target.food--;a.food++;}
 			target.heard=target.heard||[];target.heard.push(`${a.name}이(가) ${a.hasSword?'철검으로 ':''}공격했다(-${dmg}HP)`);
 			entry.detail=`${target.name}을(를) 공격했다(-${dmg}HP).`;addFeed(w,`[공격] ${a.name} → ${target.name} (-${dmg}HP)`,hl);
@@ -439,12 +507,17 @@ function executeAction(w,a,d,hl,logs){
 	logs.push(entry);
 }
 async function thinkOne(p,key,state){
+	const cutTurn=state.foodCutStartTurn??90;
 	const prompt=
 		'당신은 64x64 좌표 공간 안에 있다.\n'+
 		'물리 법칙: 가만히 있으면 배고픔(hunger)이 줄지 않지만, 이동 거리에 비례해 배고픔이 줄고 전투/파괴 시 배고픔이 -8 빠르게 줄어든다. hunger가 0이면 hp가 깎인다. eat는 food 1개로 hunger+30, hp+10. 죽으면 모든 소지품과 장비가 초기화되고 음식이 떨어지며, 침대(bed)가 있으면 2턴 뒤 침대에서, 없으면 5턴 뒤 가장 먼 곳에서 부활한다.\n'+
 		'밤과 늑대: 5턴마다 밤이 오며 늑대(wolves)가 나타나 캐릭터를 추격·공격한다. attack_wolf로 늑대를 죽이면 음식 2개를 얻는다.\n'+
+		`[중요 공지] ${cutTurn}턴부터 맵에 나오는 야생 열매(food)의 양이 90% 줄어든다! 생존을 위해 농장(farm)과 양(sheep) 목축을 서둘러 준비하라.\n`+
+		'병사(soldier): spawn_soldier로 재료 1개+철 1개를 사용해 자동 병사를 생성할 수 있다. 병사는 주인을 위해 공격·방어·채집(주변 음식/철을 주인에게 전달)을 자동으로 수행한다.\n'+
+		'건물 파괴 드랍: 남이 만든 건물을 break로 부수면 건설 재료의 절반이 바닥에 떨어진다(droppedMats). gather_mat로 떨어진 재료를 주울 수 있다.\n'+
+		'양(sheep): 10턴마다 맵에 랜덤으로 등장(최대 12마리 제한)하는 아침형 몬스터(낮에만 활동, 밤에는 수면)다. 양은 건물을 넘지 못하며, 맞으면(attack_sheep) 도망간다. 성체 양끼리 뭉쳐 있으면 새끼 양을 낳고 새끼 양은 5턴 뒤에 성체로 자란다. milk_sheep으로 죽이지 않고 2턴마다 식량 1개를 얻을 수 있다. lure_sheep으로 식량(food)을 들고 거리에 따라 식량을 소모하며 양을 원하는 좌표(x,y)로 유인할 수 있다.\n'+
 		"지역/제작/건설: 북동쪽 광산(x:47~62,y:2~22)에서 gather_iron으로 철을 캐고 craft로 철검(sword)/철갑옷(armor) 제작(철2). 남쪽(x:14~34,y:40~60)은 식량이 풍부. gather_mat로 재료를 모아 build(campfire:1, hut:2, totem:1, farm:2, wall:1, door:1, chest:2, bed:2) 가능. 벽(wall)은 모두 통과 불가, 문(door)은 주인만 통과 가능. 상자(chest)는 주인만 store/take(item:'food'|'mat'|'iron', amount) 가능하며 타인이 break로 부수면 내용물 약탈. 벽·문·침대도 break로 파괴 가능. smokes에 하늘의 연기 메시지가 보이면 자유롭게 반응할 수 있다.\n"+
-		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|store|take|break|harvest|steal_farm|give_food|attack|attack_wolf|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"item":null,"amount":null,"label":null,"memory":null}\n'+
+		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|spawn_soldier|store|take|break|harvest|steal_farm|milk_sheep|lure_sheep|attack_sheep|give_food|attack|attack_wolf|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"item":null,"amount":null,"label":null,"memory":null}\n'+
 		'현재 상태: '+JSON.stringify(state);
 	let lastErr=null;
 	for(const model of p.models){
@@ -479,13 +552,13 @@ function updateLeaseBadge(){
 function updateMeta(){
 	if(!W)return;
 	const alive=W.agents.filter(a=>a.hp>0).length;
-	$('meta').textContent=`Turn ${W.turn||0} ${W.isNight?'🌙밤':'☀️낮'} · 생존 ${alive}/${W.agents.length} · 늑대 ${(W.wolves||[]).length} · 건물 ${(W.buildings||[]).length}`;
+	$('meta').textContent=`Turn ${W.turn||0} ${W.isNight?'🌙밤':'☀️낮'} · 생존 ${alive}/${W.agents.length} · 늑대 ${(W.wolves||[]).length} · 양 ${(W.sheep||[]).length} · 병사 ${(W.soldiers||[]).length} · 건물 ${(W.buildings||[]).length}`;
 	$('tAgent').textContent=`인물 (${W.agents.length}명)`;
 	updateLeaseBadge();
 }
 function syncWorldToUI(nextW,animate=true){
 	const old=W?W.agents:[];const seedChanged=!W||W.seed!==nextW.seed;
-	W=nextW;W.foods=W.foods||[];W.irons=W.irons||[];W.buildings=W.buildings||[];W.wolves=W.wolves||[];W.smokes=W.smokes||[];W.history=W.history||[];W.agents=W.agents||[];
+	W=nextW;W.foods=W.foods||[];W.irons=W.irons||[];W.buildings=W.buildings||[];W.wolves=W.wolves||[];W.sheep=W.sheep||[];W.soldiers=W.soldiers||[];W.droppedMats=W.droppedMats||[];W.smokes=W.smokes||[];W.history=W.history||[];W.agents=W.agents||[];
 	if(seedChanged){makeMap(W.seed);drawGround();for(const a of W.agents)dispPos[a.name]={x:a.x,y:a.y};}
 	if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
 	updateMeta();renderFilters();renderSide();
@@ -542,6 +615,16 @@ async function executeTurnInBrowser(cfg){
 		if(W.irons.length<14){spawnIron(W);spawnIron(W);}
 		for(const b of W.buildings)if(b.type==='farm'&&(b.crop||0)<3)b.crop=(b.crop||0)+1;
 	}
+	W.sheep=W.sheep||[];W.soldiers=W.soldiers||[];W.droppedMats=W.droppedMats||[];
+	if(W.turn%SHEEP_SPAWN_INTERVAL===0&&W.sheep.length<MAX_SHEEP){
+		let sp=0;for(let i=0;i<2;i++)if(spawnSheep(W))sp++;
+		if(sp>0){addFeed(W,`[양] 초원에 양 ${sp}마리가 나타났다! (총 ${W.sheep.length}/${MAX_SHEEP}마리)`,hl);logs.push({name:'세계',thought:null,speech:null,action:'sheep_spawn',buildType:null,detail:`맵에 양 ${sp}마리가 랜덤 출현했다.`});}
+	}
+	if(W.foodCutStartTurn!=null&&W.turn===W.foodCutStartTurn&&W.foods.length>MAX_FOOD_CUT){
+		W.foods=W.foods.sort(()=>Math.random()-0.5).slice(0,MAX_FOOD_CUT);
+		addFeed(W,`[기근] 야생 열매가 크게 줄어들었다! (잔여 ${W.foods.length}개)`,hl);
+		logs.push({name:'세계',thought:null,speech:null,action:'food_cut',buildType:null,detail:'공지된 대로 야생 열매의 양이 급감했다!'});
+	}
 
 	const errors=[],order=[...activeProvs].sort(()=>Math.random()-0.5);
 	let lastEnv=null;
@@ -556,17 +639,54 @@ async function executeTurnInBrowser(cfg){
 		catch(err){errors.push(`${p.name}:${err.message}`);}
 	}
 
+	W.soldiers=W.soldiers.filter(s=>s.hp>0);
+	for(const s of W.soldiers){
+		const own=W.agents.find(a=>a.name===s.owner);if(!own)continue;
+		const nw=W.wolves.filter(wf=>dist(s,wf)<14||(own.hp>0&&dist(own,wf)<10)).sort((x,y)=>dist(s,x)-dist(s,y))[0];
+		const att=own.lastAttacker?W.agents.find(a=>a.name===own.lastAttacker&&a.hp>0&&dist(own,a)<12):null;
+		if(nw){
+			moveEntity(W,s,nw.x,nw.y,8,s.owner);
+			if(dist(s,nw)<3){nw.hp-=16;s.lastAction='늑대 공격';if(nw.hp<=0){W.wolves.splice(W.wolves.indexOf(nw),1);own.food+=2;addFeed(W,`[병사] ${s.owner} 병사가 늑대 처치(+식량2)`,hl);}}
+		}else if(att){
+			moveEntity(W,s,att.x,att.y,8,s.owner);
+			if(dist(s,att)<3){const dmg=att.hasArmor?7:14;att.hp=clamp(att.hp-dmg);s.lastAction=`${att.name} 반격`;addFeed(W,`[병사] ${s.owner} 병사 → ${att.name} (-${dmg}HP)`,hl);if(att.hp<=0)handleDeath(W,att,`${s.owner}의 병사에게 쓰러졌다.`,hl,logs);}
+		}else{
+			const nf=W.foods.filter(f=>dist(s,f)<14).sort((x,y)=>dist(s,x)-dist(s,y))[0];
+			const ni=W.irons.filter(ir=>dist(s,ir)<14).sort((x,y)=>dist(s,x)-dist(s,y))[0];
+			if(ni&&dist(s,ni)<=(nf?dist(s,nf):999)){moveEntity(W,s,ni.x,ni.y,7,s.owner);if(dist(s,ni)<2.2){W.irons.splice(W.irons.indexOf(ni),1);own.iron=(own.iron||0)+1;s.lastAction='철 채집';}}
+			else if(nf){moveEntity(W,s,nf.x,nf.y,7,s.owner);if(dist(s,nf)<2.2){W.foods.splice(W.foods.indexOf(nf),1);own.food=(own.food||0)+1;s.lastAction='음식 채집';}}
+			else if(own.hp>0&&dist(s,own)>4){moveEntity(W,s,own.x+rnd(-2,2),own.y+rnd(-2,2),6,s.owner);s.lastAction='호위';}
+		}
+	}
+
+	const babies=[];
+	for(const s of W.sheep){
+		if(s.isBaby){s.age=(s.age||0)+1;if(s.age>=SHEEP_GROW_TURNS){s.isBaby=false;s.hp=25;addFeed(W,'[양] 새끼 양이 성체로 자랐다!',hl);}}
+		if((s.breedCooldown||0)>0)s.breedCooldown-=1;
+		if(W.isNight)continue;
+		if(s.fleeFrom){const dx=s.x-s.fleeFrom.x,dy=s.y-s.fleeFrom.y,l=Math.hypot(dx,dy)||1;moveEntity(W,s,s.x+(dx/l)*8,s.y+(dy/l)*8,8,null,true);s.fleeFrom=null;continue;}
+		if(!s.isBaby&&(s.breedCooldown||0)<=0&&W.sheep.length+babies.length<MAX_SHEEP){
+			const m=W.sheep.find(o=>o!==s&&!o.isBaby&&(o.breedCooldown||0)<=0&&dist(s,o)<=5);
+			if(m){s.breedCooldown=6;m.breedCooldown=6;babies.push({x:(s.x+m.x)/2,y:(s.y+m.y)/2});}
+		}
+		moveEntity(W,s,s.x+rnd(-4,4),s.y+rnd(-4,4),4,null,true);
+	}
+	for(const p of babies)if(spawnSheep(W,p,true))addFeed(W,`[양] 새끼 양이 태어났다! (${SHEEP_GROW_TURNS}턴 뒤 성장)`,hl);
+
 	if(W.isNight&&W.wolves.length>0){
 		for(const wf of W.wolves){
-			const prey=W.agents.filter(a=>a.hp>0).sort((x,y)=>dist(wf,x)-dist(wf,y))[0];
-			if(!prey)break;
-			moveEntity(W,wf,prey.x,prey.y,7,null);
-			if(dist(wf,prey)<2.8){
-				const dmg=prey.hasArmor?7:14;prey.hp=clamp(prey.hp-dmg);
-				prey.heard=prey.heard||[];prey.heard.push(`늑대가 나를 공격했다(-${dmg}HP)!`);prey.heard=prey.heard.slice(-5);
-				addFeed(W,`[늑대] 늑대가 ${prey.name}을(를) 물어뜯었다(-${dmg}HP)!`,hl);
-				logs.push({name:'늑대',thought:null,speech:null,action:'wolf',buildType:null,detail:`${prey.name}을(를) 추격해 공격했다(-${dmg}HP).`});
-				if(prey.hp<=0)handleDeath(W,prey,'늑대에게 당해 쓰러졌다.',hl,logs);
+			const targets=[...W.agents.filter(a=>a.hp>0).map(a=>({k:'a',r:a})),...W.soldiers.filter(s=>s.hp>0).map(s=>({k:'s',r:s}))].sort((x,y)=>dist(wf,x.r)-dist(wf,y.r));
+			const pick=targets[0];if(!pick)break;
+			moveEntity(W,wf,pick.r.x,pick.r.y,7,null);
+			if(dist(wf,pick.r)<2.8){
+				if(pick.k==='s'){pick.r.hp-=14;if(pick.r.hp<=0){W.soldiers.splice(W.soldiers.indexOf(pick.r),1);addFeed(W,`[전사] ${pick.r.owner} 병사 사망`,hl);}}
+				else{
+					const prey=pick.r,dmg=prey.hasArmor?7:14;prey.hp=clamp(prey.hp-dmg);
+					prey.heard=prey.heard||[];prey.heard.push(`늑대가 나를 공격했다(-${dmg}HP)!`);prey.heard=prey.heard.slice(-5);
+					addFeed(W,`[늑대] 늑대가 ${prey.name}을(를) 물어뜯었다(-${dmg}HP)!`,hl);
+					logs.push({name:'늑대',thought:null,speech:null,action:'wolf',buildType:null,detail:`${prey.name}을(를) 추격해 공격했다(-${dmg}HP).`});
+					if(prey.hp<=0)handleDeath(W,prey,'늑대에게 당해 쓰러졌다.',hl,logs);
+				}
 			}
 		}
 	}
@@ -576,7 +696,8 @@ async function executeTurnInBrowser(cfg){
 		status:errors.length?`일부 오류 (${errors.join(', ')})`:'정상',logs,
 		snapshot:W.agents.map(a=>({id:a.id,name:a.name,x:+a.x.toFixed(1),y:+a.y.toFixed(1),hp:a.hp|0,hasSword:!!a.hasSword,hasArmor:!!a.hasArmor}))
 	});
-	while(W.foods.length<160)spawnFood(W);
+	const maxFood=(W.foodCutStartTurn!=null&&W.turn>=W.foodCutStartTurn)?MAX_FOOD_CUT:MAX_FOOD_BASE;
+	while(W.foods.length<maxFood)spawnFood(W);
 	dirtyTurns+=1;W.updatedAt=new Date().toISOString();
 	if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
 	updateMeta();renderFilters();renderSide();startMoveAnim(oldSnap,W.agents);
@@ -695,6 +816,10 @@ const rock=sprite(16,14,[['#0003',1,11,15,3],[D,2,3,12,10],[D,4,1,8,3],['#85847c
 const berry=sprite(10,10,[['#0003',1,8,8,2],['#2f6b3a',1,3,8,5],['#4c9148',3,1,4,4],['#e0453a',2,4,2,2],['#e0453a',6,3,2,2],['#ffd1b0',6,3,1,1],['#e0453a',5,6,2,2]]);
 const ironOre=sprite(14,12,[['#0004',1,9,12,3],[D,2,2,10,9],['#58636e',3,3,8,7],['#8fa4b8',4,4,3,3],['#c9e1f5',5,4,2,1],['#8fa4b8',8,6,2,2]]);
 const spWolf=sprite(16,14,[['#0004',1,11,14,3],[D,2,4,12,7],['#5c5c66',3,5,10,5],['#7e7e8a',4,5,6,3],[D,11,2,4,4],['#7e7e8a',12,3,2,2],['#ff3b30',13,4,1,1],[D,3,10,2,3],[D,10,10,2,3]]);
+const spSheep=sprite(14,12,[['#0003',1,9,12,3],[D,2,3,10,6],['#f5f2eb',3,3,8,5],['#e2ddd1',3,6,8,2],[D,10,4,3,3],['#3b3530',11,5,1,1],[D,3,9,2,2],[D,8,9,2,2]]);
+const spLamb=sprite(10,9,[['#0003',1,7,8,2],[D,2,2,6,5],['#fffdf7',3,3,5,3],[D,7,3,2,2],[D,3,7,1,1],[D,6,7,1,1]]);
+const spSoldier=sprite(12,16,[['#0003',1,13,10,3],[D,2,0,8,7],['#9db2c4',3,1,6,3],['#e0a878',3,3,6,3],[D,2,7,8,6],['#5f7a91',3,8,6,4],['#d94038',3,7,6,1],['#e2ecf5',10,4,1,8]]);
+const spDropMat=sprite(10,8,[['#0003',1,6,8,2],[D,2,2,6,4],['#b57e42',3,3,4,2],['#ffd98a',4,3,2,1]]);
 const spCampfire=sprite(16,16,[['#0004',2,12,12,3],[D,3,10,10,4],['#6e4323',4,11,8,2],['#915c33',5,10,6,2],['#d94e1f',5,6,6,5],['#f28c28',6,4,4,6],['#ffe066',7,6,2,3]]);
 const spHut=sprite(28,26,[['#0004',2,22,24,4],[D,3,12,22,12],[D,6,6,16,8],[D,10,2,8,5],['#9e733b',4,12,20,10],['#b88948',7,7,14,7],['#cfa15b',11,3,6,5],['#755228',4,19,20,3],[D,11,15,6,9],['#362112',12,16,4,8]]);
 const spTotem=sprite(14,22,[['#0004',2,19,10,3],[D,3,13,8,7],['#7d7b74',4,14,6,5],[D,4,8,6,6],['#9e9b91',5,9,4,4],[D,5,3,4,6],['#c2beb2',6,4,2,4],['#e8b25c',6,5,2,1]]);
@@ -791,6 +916,15 @@ function render(){
 		...(W.wolves||[]).map(wf=>({y:wf.y,d:()=>{
 			put(spWolf,wf.x*T,wf.y*H);
 			if(cam.z>1.1){const [x,y]=toScreen(wf.x*T,wf.y*H);ctx.font='11px system-ui';ctx.textAlign='center';ctx.fillStyle='#ff6b6b';ctx.fillText(`🐺늑대(${wf.hp})`,x,y+12);ctx.textAlign='left';}
+		}})),
+		...(W.droppedMats||[]).map(m=>({y:m.y,d:()=>{put(spDropMat,m.x*T,m.y*H);}})),
+		...(W.sheep||[]).map(s=>({y:s.y,d:()=>{
+			put(s.isBaby?spLamb:spSheep,s.x*T,s.y*H);
+			if(cam.z>1.1){const [x,y]=toScreen(s.x*T,s.y*H);ctx.font='10.5px system-ui';ctx.textAlign='center';ctx.fillStyle='#fff6df';ctx.fillText(s.isBaby?`🐑새끼(${s.age||0}/5)`:`🐑양(${s.hp})`,x,y+12);ctx.textAlign='left';}
+		}})),
+		...(W.soldiers||[]).map(s=>({y:s.y,d:()=>{
+			put(spSoldier,s.x*T,s.y*H);
+			if(cam.z>1.1){const [x,y]=toScreen(s.x*T,s.y*H);ctx.font='10.5px system-ui';ctx.textAlign='center';ctx.fillStyle='#9be7ff';ctx.fillText(`🛡️${s.owner}병사`,x,y+12);ctx.textAlign='left';}
 		}})),
 		...getActiveAgents().map(a=>{const p=getPos(a);return {y:p.y,d:()=>{
 			if(a.hp<=0)return put(rock,p.x*T,p.y*H);
