@@ -40,16 +40,16 @@ const PROVIDERS = [
 		models: ["deepseek-chat"]
 	},
 	{
-		id: 5, name: "Llama", company: "Meta (Groq)",
+		id: 5, name: "GPT-OSS", company: "OpenAI (Groq)",
 		env: "GROQ_API_KEY", type: "openai",
 		url: "https://api.groq.com/openai/v1/chat/completions",
-		models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]
+		models: ["openai/gpt-oss-120b", "openai/gpt-oss-20b"]
 	},
 	{
-		id: 6, name: "Mistral", company: "Mistral",
-		env: "MISTRAL_API_KEY", type: "openai",
-		url: "https://api.mistral.ai/v1/chat/completions",
-		models: ["mistral-small-latest"]
+		id: 6, name: "Qwen", company: "Alibaba (Groq)",
+		env: "GROQ_API_KEY", type: "openai",
+		url: "https://api.groq.com/openai/v1/chat/completions",
+		models: ["qwen/qwen3.8-27b"]
 	}
 ];
 
