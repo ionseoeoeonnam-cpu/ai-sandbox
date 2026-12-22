@@ -4,6 +4,7 @@ const fs = require("fs");
 const STATE_FILE = "world_state.json";
 const WEBHOOK_URL = process.env.DISCORD_WEBHOOK_URL || "";
 const N = 64;
+const REVIVE_TURNS = 5;
 
 const BUILD_COST = { campfire: 1, hut: 2, totem: 1, farm: 2 };
 const BUILD_NAME = { campfire: "모닥불", hut: "움막", totem: "돌탑 표식", farm: "농장" };
@@ -62,25 +63,22 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 function tileAt(x, y) {
 	const river = Math.abs(x - (46 + Math.sin(y / 7) * 6));
 	const forest = Math.hypot(x - 15, y - 18) < 14 || Math.hypot(x - 24, y - 50) < 11;
-	const rocky = Math.hypot(x - 55, y - 12) < 11; // 북동쪽 철 광산 지대
+	const rocky = Math.hypot(x - 55, y - 12) < 11;
 	const center = Math.hypot(x - 32, y - 32) < 8;
 	return river < 2 ? 2 : center ? 4 : rocky ? 3 : forest ? 1 : 0;
 }
 
-/* 식량 생성 (남쪽 비옥 지대 65% 집중 생성) */
 function spawnFood(W) {
 	for (let i = 0; i < 50; i++) {
 		const fertile = Math.random() < 0.65;
 		const x = fertile ? rnd(14, 34) : rnd(1, N - 1);
 		const y = fertile ? rnd(40, 60) : rnd(1, N - 1);
-		const t = tileAt(x | 0, y | 0);
-		if (t === 2) continue;
+		if (tileAt(x | 0, y | 0) === 2) continue;
 		W.foods.push({ x, y });
 		return;
 	}
 }
 
-/* 철광석 생성 (북동쪽 바위 광산 지대) */
 function spawnIron(W) {
 	for (let i = 0; i < 50; i++) {
 		const x = rnd(47, 62), y = rnd(2, 22);
@@ -90,6 +88,25 @@ function spawnIron(W) {
 	}
 }
 
+/* 생존 캐릭터들과 가장 멀리 떨어진 육지 좌표 찾기 */
+function findFarthestSpot(W, self) {
+	const others = W.agents.filter(b => b !== self && b.hp > 0);
+	let best = { x: 32, y: 32 }, bestScore = -1;
+	for (let y = 3; y < N - 3; y += 3) {
+		for (let x = 3; x < N - 3; x += 3) {
+			if (tileAt(x, y) === 2) continue;
+			const score = others.length
+				? Math.min(...others.map(b => Math.hypot(x - b.x, y - b.y)))
+				: Math.random() * 100;
+			if (score > bestScore) {
+				bestScore = score;
+				best = { x: x + rnd(-0.6, 0.6), y: y + rnd(-0.6, 0.6) };
+			}
+		}
+	}
+	return best;
+}
+
 /* ===== 월드 생성 및 마이그레이션 (기존 기억 100% 보존) ===== */
 function makeAgent(p) {
 	return {
@@ -97,6 +114,7 @@ function makeAgent(p) {
 		x: rnd(28, 36), y: rnd(28, 36),
 		hp: 80, hunger: 80, food: 1, mat: 0,
 		iron: 0, hasSword: false, hasArmor: false,
+		deathTurn: null,
 		memories: [], thoughtHistory: [], chatHistory: [], heard: [],
 		lastThought: null, lastSpeech: null
 	};
@@ -131,7 +149,8 @@ function loadWorld() {
 		...a,
 		iron: a.iron ?? 0,
 		hasSword: a.hasSword ?? false,
-		hasArmor: a.hasArmor ?? false
+		hasArmor: a.hasArmor ?? false,
+		deathTurn: a.deathTurn ?? (a.hp <= 0 ? W.turn : null)
 	}));
 
 	for (const p of PROVIDERS) {
@@ -151,7 +170,7 @@ function saveWorld(W) {
 /* ===== 행동, 제작, 농사 처리 ===== */
 function addFeed(W, text, highlights) {
 	W.feed.push(text);
-	if (W.feed.length > 120) W.feed = W.feed.slice(-120);
+	if (W.feed.length > 500) W.feed = W.feed.slice(-500);
 	if (highlights) highlights.push(text);
 }
 
@@ -173,7 +192,7 @@ function view(W, a) {
 			pos: [b.x | 0, b.y | 0]
 		})),
 		heard: a.heard,
-		memories: a.memories.slice(-12),
+		memories: a.memories.slice(-15),
 		lastThought: a.thoughtHistory.at(-1) || null
 	};
 }
@@ -193,20 +212,20 @@ function executeAction(W, a, d, highlights, turnLogs) {
 	if (entry.thought) {
 		a.lastThought = entry.thought;
 		a.thoughtHistory.push(entry.thought);
-		a.thoughtHistory = a.thoughtHistory.slice(-40);
+		a.thoughtHistory = a.thoughtHistory.slice(-100);
 	}
 	if (d.memory) a.memories.push(String(d.memory));
 
 	if (entry.speech) {
 		a.lastSpeech = entry.speech;
 		a.chatHistory.push("나: " + entry.speech);
-		a.chatHistory = a.chatHistory.slice(-60);
+		a.chatHistory = a.chatHistory.slice(-120);
 		for (const b of W.agents) {
 			if (b !== a && b.hp > 0 && dist(a, b) < 14) {
 				b.heard.push(a.name + ": " + entry.speech);
 				b.heard = b.heard.slice(-5);
 				b.chatHistory.push(a.name + ": " + entry.speech);
-				b.chatHistory = b.chatHistory.slice(-60);
+				b.chatHistory = b.chatHistory.slice(-120);
 			}
 		}
 		addFeed(W, `${a.name} "${entry.speech}"`, highlights);
@@ -244,7 +263,6 @@ function executeAction(W, a, d, highlights, turnLogs) {
 			entry.detail = `철광석을 캤다! (보유 철 ${a.iron}개)`;
 			addFeed(W, `[채굴] ${a.name}이(가) 철광석을 캤다.`, highlights);
 		} else {
-			// 광산 지대(55, 12) 쪽으로 이동
 			const dx = 55 - a.x, dy = 12 - a.y, l = Math.hypot(dx, dy) || 1;
 			a.x = Math.max(1, Math.min(N - 2, a.x + (dx / l) * 8));
 			a.y = Math.max(1, Math.min(N - 2, a.y + (dy / l) * 8));
@@ -336,7 +354,11 @@ function executeAction(W, a, d, highlights, turnLogs) {
 		target.heard.push(`${a.name}이(가) ${a.hasSword ? "철검으로 " : ""}공격했다(-${dmg}HP)${loot ? " (음식 빼앗김)" : ""}`);
 		entry.detail = `${target.name}을(를) ${a.hasSword ? "철검으로 " : ""}공격했다(-${dmg}HP).`;
 		addFeed(W, `[공격] ${a.name} → ${target.name} (-${dmg}HP)`, highlights);
-		if (target.hp <= 0) addFeed(W, `[사망] ${target.name}이(가) 쓰러졌다`, highlights);
+		if (target.hp <= 0) {
+			target.deathTurn = W.turn;
+			entry.detail += ` ${target.name}이(가) 쓰러졌다! (${REVIVE_TURNS}턴 후 부활)`;
+			addFeed(W, `[사망] ${target.name}이(가) ${a.name}에게 쓰러졌다 (${REVIVE_TURNS}턴 후 부활)`, highlights);
+		}
 	} else if (act === "move_to" && isFinite(d.x) && isFinite(d.y)) {
 		a.x = Math.max(1, Math.min(N - 2, Number(d.x)));
 		a.y = Math.max(1, Math.min(N - 2, Number(d.y)));
@@ -365,7 +387,7 @@ async function thinkOne(p, state) {
 	const key = process.env[p.env];
 	const prompt =
 		"당신은 64x64 좌표 공간 안에 있다.\n" +
-		"물리 법칙: 시간이 지나면 hunger가 줄고 0이 되면 hp가 줄어든다. eat는 가진 food 1개를 먹어 hunger와 hp를 올린다.\n" +
+		"물리 법칙: 시간이 지나면 hunger가 줄고 0이 되면 hp가 줄어든다. eat는 가진 food 1개를 먹어 hunger와 hp를 올린다. hp가 0이 되어 죽으면 5턴 뒤에 다른 이들과 가장 먼 곳에서 부활한다.\n" +
 		"지역 정보: 북동쪽 바위 광산(x:47~62, y:2~22)에서는 2턴마다 철(iron)이 생성되며 gather_iron으로 캘 수 있다. 남쪽 비옥 지대(x:14~34, y:40~60)는 식량이 풍부하게 생성된다.\n" +
 		"제작·건설·농사: craft로 철 2개를 써서 철검(craftItem:'sword', 공격력 26)이나 철갑옷(craftItem:'armor', 피해 절반)을 만들 수 있다. gather_mat로 mat를 모아 build(campfire:1, hut:2, totem:1, farm:2)를 지을 수 있다. 농장(farm)은 2턴마다 작물(crop)이 자라며(최대 3), harvest로 자기 농장을 수확하거나 steal_farm으로 남의 농장 작물을 훔칠 수 있다.\n" +
 		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|harvest|steal_farm|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"label":null,"memory":null}\n' +
@@ -436,7 +458,30 @@ async function main() {
 	W.turn += 1;
 	W.time += 15;
 
-	/* 2턴마다 철광석 생성 + 농장 작물 성장 */
+	/* 1. 사망 후 5턴 경과한 캐릭터 자동 부활 */
+	for (const a of W.agents) {
+		if (a.hp <= 0) {
+			if (a.deathTurn == null) a.deathTurn = W.turn;
+			if (W.turn - a.deathTurn >= REVIVE_TURNS) {
+				const spot = findFarthestSpot(W, a);
+				a.x = spot.x;
+				a.y = spot.y;
+				a.hp = 80;
+				a.hunger = 80;
+				a.food = Math.max(a.food, 1);
+				a.deathTurn = null;
+				a.heard.push(`사망 후 ${REVIVE_TURNS}턴이 지나 다른 이들과 가장 먼 곳(${spot.x | 0}, ${spot.y | 0})에서 부활했다.`);
+				a.heard = a.heard.slice(-5);
+				addFeed(W, `[부활] ${a.name}이(가) 가장 먼 곳(${spot.x | 0}, ${spot.y | 0})에서 부활했다!`, highlights);
+				turnLogs.push({
+					name: a.name, thought: null, speech: null, action: "revive", buildType: null,
+					detail: `사망 ${REVIVE_TURNS}턴 후 가장 먼 곳(${spot.x | 0}, ${spot.y | 0})에서 자동 부활했다!`
+				});
+			}
+		}
+	}
+
+	/* 2. 2턴마다 철광석 생성 + 농장 작물 성장 */
 	if (W.turn % 2 === 0) {
 		if (W.irons.length < 14) {
 			spawnIron(W);
@@ -449,18 +494,25 @@ async function main() {
 		}
 	}
 
+	/* 3. 허기 감소 및 아사 판정 */
 	for (const a of W.agents) {
 		if (a.hp <= 0) continue;
 		a.hunger = clamp(a.hunger - 5);
 		if (a.hunger === 0) a.hp = clamp(a.hp - 10);
 		if (a.hp <= 0) {
-			addFeed(W, `[사망] ${a.name}이(가) 굶주림으로 쓰러졌다`, highlights);
-			turnLogs.push({ name: a.name, thought: null, speech: null, action: "death", buildType: null, detail: "굶주림으로 쓰러졌다." });
+			a.deathTurn = W.turn;
+			addFeed(W, `[사망] ${a.name}이(가) 굶주림으로 쓰러졌다 (${REVIVE_TURNS}턴 후 부활)`, highlights);
+			turnLogs.push({
+				name: a.name, thought: null, speech: null, action: "death", buildType: null,
+				detail: `굶주림으로 쓰러졌다. (${REVIVE_TURNS}턴 후 부활)`
+			});
 		}
 	}
 
+	/* 4. 매 턴 행동 순서를 랜덤으로 섞어 공정하게 진행 */
 	const errors = [];
-	for (const p of PROVIDERS) {
+	const order = [...PROVIDERS].sort(() => Math.random() - 0.5);
+	for (const p of order) {
 		if (!process.env[p.env]) continue;
 		const a = W.agents.find(x => x.name === p.name);
 		if (!a || a.hp <= 0) continue;
@@ -473,13 +525,18 @@ async function main() {
 		}
 	}
 
+	/* 5. 모든 턴 기록 영구 보존 + 당시 위치 스냅샷 저장 */
 	W.history.push({
 		turn: W.turn,
 		at: new Date().toISOString(),
 		status: errors.length ? `일부 오류 (${errors.join(", ")})` : "정상",
-		logs: turnLogs
+		logs: turnLogs,
+		snapshot: W.agents.map(a => ({
+			id: a.id, name: a.name,
+			x: +a.x.toFixed(1), y: +a.y.toFixed(1),
+			hp: a.hp | 0, hasSword: !!a.hasSword, hasArmor: !!a.hasArmor
+		}))
 	});
-	if (W.history.length > 120) W.history = W.history.slice(-120);
 
 	while (W.foods.length < 160) spawnFood(W);
 	saveWorld(W);
