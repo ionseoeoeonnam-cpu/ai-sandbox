@@ -132,6 +132,7 @@ function loadWorld() {
 			seed: 1 + (Math.random() * 1e9 | 0),
 			turn: 0, time: 0,
 			updatedAt: new Date().toISOString(),
+			leaseOwner: null, leaseUntil: null, leaseHeartbeat: null,
 			foods: [], irons: [], buildings: [],
 			feed: ["[실험 시작] 각 회사 AI들이 아무런 성격 부여 없이 세계에 깨어났다."],
 			history: [], agents: []
@@ -141,6 +142,9 @@ function loadWorld() {
 
 	W.irons = W.irons || [];
 	W.buildings = W.buildings || [];
+	W.leaseOwner = W.leaseOwner ?? null;
+	W.leaseUntil = W.leaseUntil ?? null;
+	W.leaseHeartbeat = W.leaseHeartbeat ?? null;
 	if (W.irons.length === 0) {
 		for (let i = 0; i < 6; i++) spawnIron(W);
 	}
@@ -164,7 +168,7 @@ function loadWorld() {
 
 function saveWorld(W) {
 	W.updatedAt = new Date().toISOString();
-	fs.writeFileSync(STATE_FILE, JSON.stringify(W, null, "\t"), "utf8");
+	fs.writeFileSync(STATE_FILE, JSON.stringify(W), "utf8");
 }
 
 /* ===== 행동, 제작, 농사 처리 ===== */
@@ -363,6 +367,8 @@ function executeAction(W, a, d, highlights, turnLogs) {
 		a.x = Math.max(1, Math.min(N - 2, Number(d.x)));
 		a.y = Math.max(1, Math.min(N - 2, Number(d.y)));
 		entry.detail = `(${a.x | 0}, ${a.y | 0})으로 이동했다.`;
+	} else if (act === "talk") {
+		entry.detail = entry.speech ? "주변에 말을 걸었다." : "주변을 살피며 침묵했다.";
 	} else if (act === "rest") {
 		entry.detail = "쉬었다.";
 	} else {
@@ -374,15 +380,18 @@ function executeAction(W, a, d, highlights, turnLogs) {
 	turnLogs.push(entry);
 }
 
-/* ===== JSON 안전 파싱 ===== */
+/* ===== JSON 안전 파싱 (<think> 태그 및 코드펜스 제거) ===== */
 function parseJSON(text) {
-	const cleaned = String(text).replace(/```json|```/gi, "").trim();
+	const cleaned = String(text)
+		.replace(/<think>[\s\S]*?<\/think>/gi, "")
+		.replace(/```json|```/gi, "")
+		.trim();
 	const s = cleaned.indexOf("{"), e = cleaned.lastIndexOf("}");
 	if (s === -1 || e === -1) throw new Error("JSON 형식 아님");
 	return JSON.parse(cleaned.slice(s, e + 1));
 }
 
-/* ===== 회사별 API 호출 (완전 백지 프롬프트) ===== */
+/* ===== 회사별 API 호출 (완전 백지 프롬프트 + 429 대기) ===== */
 async function thinkOne(p, state) {
 	const key = process.env[p.env];
 	const prompt =
@@ -397,9 +406,9 @@ async function thinkOne(p, state) {
 	for (const model of p.models) {
 		for (let attempt = 1; attempt <= 2; attempt++) {
 			try {
-				let text = "";
+				let res;
 				if (p.type === "gemini") {
-					const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+					res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
 						method: "POST",
 						headers: { "Content-Type": "application/json", "x-goog-api-key": key },
 						body: JSON.stringify({
@@ -407,33 +416,37 @@ async function thinkOne(p, state) {
 							generationConfig: { responseMimeType: "application/json" }
 						})
 					});
-					if (!res.ok) throw new Error(`HTTP ${res.status}`);
-					const data = await res.json();
-					text = data.candidates[0].content.parts.map(x => x.text || "").join("");
 				} else if (p.type === "anthropic") {
-					const res = await fetch(p.url, {
+					res = await fetch(p.url, {
 						method: "POST",
 						headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
 						body: JSON.stringify({ model, max_tokens: 400, messages: [{ role: "user", content: prompt }] })
 					});
-					if (!res.ok) throw new Error(`HTTP ${res.status}`);
-					const data = await res.json();
-					text = data.content.map(x => x.text || "").join("");
 				} else {
-					const res = await fetch(p.url, {
+					res = await fetch(p.url, {
 						method: "POST",
 						headers: { "Content-Type": "application/json", "Authorization": `Bearer ${key}` },
 						body: JSON.stringify({ model, messages: [{ role: "user", content: prompt }], temperature: 0.8 })
 					});
-					if (!res.ok) throw new Error(`HTTP ${res.status}`);
-					const data = await res.json();
-					text = data.choices[0].message.content;
 				}
+				if (!res.ok) {
+					const err = new Error(`HTTP ${res.status}`);
+					err.status = res.status;
+					const ra = Number(res.headers.get("retry-after"));
+					err.retryAfterMs = isFinite(ra) && ra > 0 ? Math.min(15000, ra * 1000) : 0;
+					throw err;
+				}
+				const data = await res.json();
+				let text = "";
+				if (p.type === "gemini") text = data.candidates[0].content.parts.map(x => x.text || "").join("");
+				else if (p.type === "anthropic") text = data.content.map(x => x.text || "").join("");
+				else text = data.choices[0].message.content;
 				return parseJSON(text);
 			} catch (err) {
 				lastErr = err;
 				console.warn(`${p.name} (${model}, ${attempt}회차) 실패: ${err.message}`);
-				await sleep(3000);
+				const waitMs = err.retryAfterMs || (err.status === 429 ? 6000 : 3000);
+				await sleep(waitMs);
 			}
 		}
 	}
@@ -453,6 +466,20 @@ async function sendDiscord(msg) {
 /* ===== 메인 실행 ===== */
 async function main() {
 	const W = loadWorld();
+
+	/* 브라우저가 기록권(Lease)을 보유 중이면 이번 턴은 양보하고 종료 */
+	const leaseMs = W.leaseUntil ? new Date(W.leaseUntil).getTime() : 0;
+	if (leaseMs && Date.now() < leaseMs) {
+		const leftMin = Math.ceil((leaseMs - Date.now()) / 60000);
+		console.log(`[대기] 브라우저(${W.leaseOwner || "browser"})가 기록권을 보유 중입니다. (약 ${leftMin}분 남음) 이번 턴을 건너뜁니다.`);
+		return;
+	}
+
+	/* 만료된 기록권이 있으면 정리하고 GitHub가 다시 진행 */
+	W.leaseOwner = null;
+	W.leaseUntil = null;
+	W.leaseHeartbeat = null;
+
 	const highlights = [];
 	const turnLogs = [];
 	W.turn += 1;
@@ -464,11 +491,8 @@ async function main() {
 			if (a.deathTurn == null) a.deathTurn = W.turn;
 			if (W.turn - a.deathTurn >= REVIVE_TURNS) {
 				const spot = findFarthestSpot(W, a);
-				a.x = spot.x;
-				a.y = spot.y;
-				a.hp = 80;
-				a.hunger = 80;
-				a.food = Math.max(a.food, 1);
+				a.x = spot.x; a.y = spot.y;
+				a.hp = 80; a.hunger = 80; a.food = Math.max(a.food, 1);
 				a.deathTurn = null;
 				a.heard.push(`사망 후 ${REVIVE_TURNS}턴이 지나 다른 이들과 가장 먼 곳(${spot.x | 0}, ${spot.y | 0})에서 부활했다.`);
 				a.heard = a.heard.slice(-5);
@@ -483,14 +507,9 @@ async function main() {
 
 	/* 2. 2턴마다 철광석 생성 + 농장 작물 성장 */
 	if (W.turn % 2 === 0) {
-		if (W.irons.length < 14) {
-			spawnIron(W);
-			spawnIron(W);
-		}
+		if (W.irons.length < 14) { spawnIron(W); spawnIron(W); }
 		for (const b of W.buildings) {
-			if (b.type === "farm" && (b.crop || 0) < 3) {
-				b.crop = (b.crop || 0) + 1;
-			}
+			if (b.type === "farm" && (b.crop || 0) < 3) b.crop = (b.crop || 0) + 1;
 		}
 	}
 
@@ -509,13 +528,16 @@ async function main() {
 		}
 	}
 
-	/* 4. 매 턴 행동 순서를 랜덤으로 섞어 공정하게 진행 */
+	/* 4. 매 턴 행동 순서를 랜덤으로 섞어 진행 (같은 API 키 연속 호출 시 1.8초 간격) */
 	const errors = [];
 	const order = [...PROVIDERS].sort(() => Math.random() - 0.5);
+	let lastEnv = null;
 	for (const p of order) {
 		if (!process.env[p.env]) continue;
 		const a = W.agents.find(x => x.name === p.name);
 		if (!a || a.hp <= 0) continue;
+		if (lastEnv === p.env) await sleep(1800);
+		lastEnv = p.env;
 		try {
 			const decision = await thinkOne(p, view(W, a));
 			a.heard = [];
@@ -525,10 +547,11 @@ async function main() {
 		}
 	}
 
-	/* 5. 모든 턴 기록 영구 보존 + 당시 위치 스냅샷 저장 */
+	/* 5. 모든 턴 기록 영구 보존 + 위치 스냅샷 저장 */
 	W.history.push({
 		turn: W.turn,
 		at: new Date().toISOString(),
+		runner: "github",
 		status: errors.length ? `일부 오류 (${errors.join(", ")})` : "정상",
 		logs: turnLogs,
 		snapshot: W.agents.map(a => ({
