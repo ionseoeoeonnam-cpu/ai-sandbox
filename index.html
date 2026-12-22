@@ -3,14 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>원시의 마음 - 실시간 관전 연대기</title>
+<title>원시의 마음 - 하이브리드 실시간 관전 연대기</title>
 <style>
 	*{box-sizing:border-box;margin:0}
 	body{height:100vh;display:flex;flex-direction:column;background:#1b2621;color:#f3e7ce;font:14px/1.6 system-ui,sans-serif;overflow:hidden}
-	#bar{display:flex;gap:8px;align-items:center;padding:8px 12px;background:#322319;border-bottom:3px solid #c98b3c;flex-wrap:wrap}
-	#bar button,#bar select{font:13px system-ui,sans-serif;background:#f3e7ce;color:#2b1d12;border:2px solid #1b120b;padding:4px 10px;cursor:pointer;font-weight:700}
-	#bar button:hover{background:#ffe8b8}
+	#bar{display:flex;gap:7px;align-items:center;padding:8px 12px;background:#322319;border-bottom:3px solid #c98b3c;flex-wrap:wrap}
+	#bar button,#bar select{font:12.5px system-ui,sans-serif;background:#f3e7ce;color:#2b1d12;border:2px solid #1b120b;padding:4px 9px;cursor:pointer;font-weight:700}
+	#bar button:hover:not(:disabled){background:#ffe8b8}
+	#bar button:disabled{opacity:.6;cursor:wait}
 	#bar button.on{background:#8bd97b;color:#142911}
+	#bar button.rt-on{background:#ff944d;color:#210f04;border-color:#ffd98a}
+	#leaseBadge{font-size:12px;padding:3px 8px;border-radius:12px;background:#3b4b5c;color:#dbe9f7;font-weight:700}
+	#leaseBadge.mine{background:#2d6e35;color:#e6ffe8}
+	#leaseBadge.other{background:#8a5620;color:#fff0d4}
 	#main{flex:1;display:flex;min-height:0}
 	#mapWrap{flex:1;position:relative;overflow:hidden;background:#1d2a24}
 	canvas{display:block;width:100%;height:100%;image-rendering:pixelated;cursor:grab}
@@ -34,13 +39,15 @@
 	.entry:last-child{border:none;padding-bottom:0}
 	.who{color:#ffd98a;font-weight:700;cursor:pointer;text-decoration:underline;font-size:14px}
 	.act{color:#cbb893;font-size:13px;margin-left:6px}
-	.badge{display:inline-block;padding:1px 7px;border-radius:4px;font-size:11px;font-weight:700;margin-left:6px;vertical-align:middle}
+	.badge{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;font-weight:700;margin-left:5px;vertical-align:middle}
 	.b-build{background:#d97b29;color:#1b120b}
 	.b-craft{background:#7ea6c4;color:#121e26}
 	.b-steal{background:#c94038;color:#fff}
 	.b-revive{background:#66c770;color:#102412}
 	.b-err{background:#7d3328;color:#ffd6cf}
 	.b-trait{background:#453222;color:#e8c98e;border:1px solid #8a643a}
+	.b-browser{background:#4d7a42;color:#eaffde}
+	.b-gh{background:#3b4b5c;color:#dbe9f7}
 	.thought{margin-top:6px;padding:7px 10px;background:#1f2e38;border-left:3px solid #6cb4d9;color:#cde8f5;border-radius:0 4px 4px 0;font-size:13.5px}
 	.thought b{color:#7cc5eb;font-size:12px;margin-right:4px}
 	.speech{margin-top:6px;padding:8px 11px;background:#45311f;border-left:3px solid #f0b956;color:#fff6de;border-radius:0 4px 4px 0;font-size:14px}
@@ -54,19 +61,36 @@
 	h3{color:#e8b25c;margin:14px 0 6px;font-size:14px}
 	.card{background:#32241a;padding:8px 10px;margin-bottom:6px;border-left:3px solid #8a643a;border-radius:0 4px 4px 0;font-size:13.5px}
 	.empty{color:#a89677;font-size:13px;padding:6px 0}
+	#cfgModal{position:fixed;inset:0;background:#0009;display:none;align-items:center;justify-content:center;z-index:50;padding:16px}
+	#cfgBox{width:min(460px,100%);background:#2b1e16;border:3px solid #c98b3c;border-radius:8px;padding:18px;max-height:92vh;overflow:auto}
+	#cfgBox h2{color:#ffd98a;font-size:17px;margin-bottom:6px}
+	#cfgBox p.hint{font-size:12px;color:#cbb893;margin-bottom:12px;line-height:1.5}
+	.fld{margin-bottom:10px}
+	.fld label{display:block;font-size:12px;font-weight:700;color:#e8c98e;margin-bottom:3px}
+	.fld input,.fld select{width:100%;padding:7px 9px;background:#1b130d;color:#f3e7ce;border:1px solid #6e5036;border-radius:4px;font:13px system-ui,sans-serif}
+	.row2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+	.row3{display:grid;grid-template-columns:1.2fr 1.2fr .8fr;gap:8px}
+	#cfgMsg{font-size:12px;color:#ffd98a;min-height:18px;margin:6px 0}
+	.cfgBtns{display:flex;gap:8px;justify-content:flex-end;margin-top:10px;flex-wrap:wrap}
+	.cfgBtns button{padding:7px 14px;border:2px solid #1b120b;cursor:pointer;font:13px system-ui,sans-serif;font-weight:700;border-radius:4px;background:#f3e7ce;color:#2b1d12}
+	.cfgBtns button.primary{background:#e8b25c}
+	.cfgBtns button.danger{background:#7d3328;color:#ffd6cf}
 	@media(max-width:860px){#main{flex-direction:column}#mapWrap{height:42vh}#side{width:100%;flex:1;border-left:none;border-top:3px solid #c98b3c}}
 </style>
 </head>
 <body>
 <div id="bar">
 	<b style="color:#ffd98a">원시의 마음</b>
-	<span id="meta" style="font-size:13px">불러오는 중...</span>
+	<span id="meta" style="font-size:12.5px">불러오는 중...</span>
+	<span id="leaseBadge">기록권: 확인 중</span>
+	<button id="bRt">실시간 시작</button>
+	<button id="bCfg">키·설정</button>
 	<button id="bAuto" class="on">자동 갱신 ON (30초)</button>
-	<button id="bReload">지금 새로고침</button>
+	<button id="bReload">새로고침</button>
 	<select id="bubMode" title="지도 말풍선 표시">
-		<option value="speech">지도 말풍선: 대화</option>
-		<option value="thought">지도 말풍선: 속마음</option>
-		<option value="off">지도 말풍선: 끄기</option>
+		<option value="speech">말풍선: 대화</option>
+		<option value="thought">말풍선: 속마음</option>
+		<option value="off">말풍선: 끄기</option>
 	</select>
 	<span id="status" style="margin-left:auto;color:#cbb893;font-size:12px"></span>
 </div>
@@ -88,17 +112,648 @@
 		<div id="content"></div>
 	</aside>
 </div>
+
+<div id="cfgModal">
+	<div id="cfgBox">
+		<h2>브라우저 실시간 모드 설정</h2>
+		<p class="hint">
+			모든 키는 <b>내 브라우저(localStorage)에만 저장</b>되며 GitHub 코드에는 올라가지 않습니다.<br>
+			실시간 모드를 켜면 10분 단위로 기록권을 임대해 GitHub 자동 실행과 충돌 없이 진행됩니다. 키를 넣지 않은 AI는 굶거나 움직이지 않고 대기합니다.
+		</p>
+		<div class="fld">
+			<label>GitHub 토큰 (Contents: Read and write)</label>
+			<input id="cfgGh" type="password" placeholder="github_pat_..." autocomplete="off">
+		</div>
+		<div class="fld">
+			<label>Gemini API 키 (Google - Gemini)</label>
+			<input id="cfgGemini" type="password" placeholder="AIza..." autocomplete="off">
+		</div>
+		<div class="fld">
+			<label>Groq API 키 (GPT-OSS + Qwen 공용)</label>
+			<input id="cfgGroq" type="password" placeholder="gsk_..." autocomplete="off">
+		</div>
+		<div class="row2">
+			<div class="fld">
+				<label>턴 간격 (초, 최소 10)</label>
+				<input id="cfgInterval" type="number" min="10" max="300" value="20">
+			</div>
+			<div class="fld">
+				<label>GitHub 저장 주기</label>
+				<select id="cfgSyncEvery">
+					<option value="1">매 턴 바로 저장 (권장)</option>
+					<option value="2">2턴마다 저장</option>
+					<option value="3">3턴마다 저장</option>
+				</select>
+			</div>
+		</div>
+		<div class="row3">
+			<div class="fld"><label>GitHub 계정</label><input id="cfgOwner" value="ionseoeoeonnam-cpu"></div>
+			<div class="fld"><label>저장소 이름</label><input id="cfgRepo" value="ai-sandbox"></div>
+			<div class="fld"><label>브랜치</label><input id="cfgBranch" value="main"></div>
+		</div>
+		<div id="cfgMsg"></div>
+		<div class="cfgBtns">
+			<button id="bCfgClear" class="danger" style="margin-right:auto">키 삭제</button>
+			<button id="bCfgClose">닫기</button>
+			<button id="bCfgSave" class="primary">저장</button>
+		</div>
+	</div>
+</div>
+
 <script>
 'use strict';
-const N=64, T=16, H=12, D='#20150f', POLL_SEC=30;
-const $=id=>document.getElementById(id);
-const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const BNAME={campfire:'모닥불',hut:'움막',totem:'돌탑 표식',farm:'농장'};
+/* ===== 기본 상수 & 설정 ===== */
+const N=64, T=16, H=12, D='#20150f', POLL_SEC=30, REVIVE_TURNS=5;
+const LEASE_MS=10*60*1000;
+const CFG_KEY='primitive_ai_rt_cfg_v1';
+const SESSION_ID='browser-'+((window.crypto&&crypto.randomUUID)?crypto.randomUUID().slice(0,8):Math.random().toString(36).slice(2,10));
+const DEFAULT_CFG={owner:'ionseoeoeonnam-cpu',repo:'ai-sandbox',branch:'main',ghToken:'',geminiKey:'',groqKey:'',intervalSec:20,syncEveryTurns:1};
 
+const BUILD_COST={campfire:1,hut:2,totem:1,farm:2};
+const BNAME={campfire:'모닥불',hut:'움막',totem:'돌탑 표식',farm:'농장'};
+const PROVIDERS=[
+	{id:0,name:'Gemini',company:'Google',env:'GEMINI_API_KEY',type:'gemini',models:['gemini-3.5-flash-lite','gemini-3.8-flash']},
+	{id:5,name:'GPT-OSS',company:'OpenAI (Groq)',env:'GROQ_API_KEY',type:'openai',url:'https://api.groq.com/openai/v1/chat/completions',models:['openai/gpt-oss-120b','openai/gpt-oss-20b']},
+	{id:6,name:'Qwen',company:'Alibaba (Groq)',env:'GROQ_API_KEY',type:'openai',url:'https://api.groq.com/openai/v1/chat/completions',models:['qwen/qwen3.8-27b']}
+];
+
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rnd=(a,b)=>a+Math.random()*(b-a);
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+const clamp=v=>Math.max(0,Math.min(100,v));
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+
+function loadCfg(){
+	try{return {...DEFAULT_CFG,...JSON.parse(localStorage.getItem(CFG_KEY)||'{}')};}
+	catch{return {...DEFAULT_CFG};}
+}
+function saveCfg(c){localStorage.setItem(CFG_KEY,JSON.stringify(c));}
+
+/* UTF-8 Base64 안전 변환 (한글·이모지·대용량 안전) */
+function utf8ToBase64(str){
+	const bytes=new TextEncoder().encode(str);
+	let bin='';
+	const chunk=0x8000;
+	for(let i=0;i<bytes.length;i+=chunk)bin+=String.fromCharCode(...bytes.subarray(i,i+chunk));
+	return btoa(bin);
+}
+function base64ToUtf8(b64){
+	const bin=atob(b64.replace(/\s+/g,''));
+	const bytes=new Uint8Array(bin.length);
+	for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+	return new TextDecoder('utf-8').decode(bytes);
+}
+
+/* ===== 상태 변수 ===== */
 let W=null, map=[], props=[], sel=null, tab='chron', filterKind='all', filterName='', bubMode='speech';
 let autoOn=true, countdown=POLL_SEC, viewTurn=null;
 let dispPos={}, animState=null;
+let rtOn=false, rtWanted=false, rtBusy=false, rtStopping=false, rtTimer=null, rtCountdown=0, dirtyTurns=0, ghSha=null;
 
+/* ===== 지형 및 월드 유틸 ===== */
+function tileAt(x,y){
+	const river=Math.abs(x-(46+Math.sin(y/7)*6));
+	const forest=Math.hypot(x-15,y-18)<14||Math.hypot(x-24,y-50)<11;
+	const rocky=Math.hypot(x-55,y-12)<11;
+	const center=Math.hypot(x-32,y-32)<8;
+	return river<2?2:center?4:rocky?3:forest?1:0;
+}
+function spawnFood(w){
+	for(let i=0;i<50;i++){
+		const fertile=Math.random()<0.65;
+		const x=fertile?rnd(14,34):rnd(1,N-1);
+		const y=fertile?rnd(40,60):rnd(1,N-1);
+		if(tileAt(x|0,y|0)===2)continue;
+		w.foods.push({x,y});return;
+	}
+}
+function spawnIron(w){
+	for(let i=0;i<50;i++){
+		const x=rnd(47,62),y=rnd(2,22);
+		if(tileAt(x|0,y|0)!==3)continue;
+		w.irons.push({x,y});return;
+	}
+}
+function findFarthestSpot(w,self){
+	const others=w.agents.filter(b=>b!==self&&b.hp>0);
+	let best={x:32,y:32},bestScore=-1;
+	for(let y=3;y<N-3;y+=3){
+		for(let x=3;x<N-3;x+=3){
+			if(tileAt(x,y)===2)continue;
+			const score=others.length?Math.min(...others.map(b=>Math.hypot(x-b.x,y-b.y))):Math.random()*100;
+			if(score>bestScore){bestScore=score;best={x:x+rnd(-0.6,0.6),y:y+rnd(-0.6,0.6)};}
+		}
+	}
+	return best;
+}
+function addFeed(w,text,highlights){
+	w.feed=w.feed||[];
+	w.feed.push(text);
+	if(w.feed.length>500)w.feed=w.feed.slice(-500);
+	if(highlights)highlights.push(text);
+}
+
+/* ===== GitHub API 통신 ===== */
+function ghContentsUrl(c){
+	return `https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/contents/world_state.json`;
+}
+function rawWorldUrl(c){
+	return `https://raw.githubusercontent.com/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/${encodeURIComponent(c.branch)}/world_state.json?t=${Date.now()}`;
+}
+async function ghReadWorld(c){
+	const res=await fetch(`${ghContentsUrl(c)}?ref=${encodeURIComponent(c.branch)}&t=${Date.now()}`,{
+		headers:{Authorization:`Bearer ${c.ghToken}`,Accept:'application/vnd.github+json'},
+		cache:'no-store'
+	});
+	if(!res.ok){const e=new Error(`GitHub GET HTTP ${res.status}`);e.status=res.status;throw e;}
+	const data=await res.json();
+	let rawText='';
+	if(data.content&&data.encoding==='base64'){
+		rawText=base64ToUtf8(data.content);
+	}else{
+		const blobRes=await fetch(`https://api.github.com/repos/${encodeURIComponent(c.owner)}/${encodeURIComponent(c.repo)}/git/blobs/${data.sha}`,{
+			headers:{Authorization:`Bearer ${c.ghToken}`,Accept:'application/vnd.github.raw'},
+			cache:'no-store'
+		});
+		if(!blobRes.ok){const e=new Error(`GitHub Blob HTTP ${blobRes.status}`);e.status=blobRes.status;throw e;}
+		rawText=await blobRes.text();
+	}
+	return {sha:data.sha,world:JSON.parse(rawText)};
+}
+async function ghWriteWorld(c,world,sha,message){
+	world.updatedAt=new Date().toISOString();
+	const body={message,content:utf8ToBase64(JSON.stringify(world)),branch:c.branch};
+	if(sha)body.sha=sha;
+	const res=await fetch(ghContentsUrl(c),{
+		method:'PUT',
+		headers:{Authorization:`Bearer ${c.ghToken}`,Accept:'application/vnd.github+json','Content-Type':'application/json'},
+		body:JSON.stringify(body)
+	});
+	if(!res.ok){
+		const txt=await res.text().catch(()=>'');
+		const e=new Error(`GitHub PUT HTTP ${res.status}${txt?' '+txt.slice(0,80):''}`);
+		e.status=res.status;
+		throw e;
+	}
+	const out=await res.json();
+	return out.content.sha;
+}
+
+/* ===== 브라우저 AI 사고 & 행동 (tick.js와 동일 규칙) ===== */
+function parseJSON(text){
+	const cleaned=String(text)
+		.replace(/<think>[\s\S]*?<\/think>/gi,'')
+		.replace(/```json|```/gi,'')
+		.trim();
+	const s=cleaned.indexOf('{'),e=cleaned.lastIndexOf('}');
+	if(s===-1||e===-1)throw new Error('JSON 형식 아님');
+	return JSON.parse(cleaned.slice(s,e+1));
+}
+function viewForAI(w,a){
+	return {
+		name:a.name,hp:a.hp|0,hunger:a.hunger|0,
+		food:a.food,mat:a.mat,iron:a.iron||0,
+		sword:!!a.hasSword,armor:!!a.hasArmor,
+		pos:[a.x|0,a.y|0],
+		people:w.agents.filter(b=>b!==a&&b.hp>0&&dist(a,b)<14).map(b=>({name:b.name,dist:+dist(a,b).toFixed(1),sword:!!b.hasSword,armor:!!b.hasArmor})),
+		foods:(w.foods||[]).filter(f=>dist(a,f)<12).slice(0,6).map(f=>[f.x|0,f.y|0]),
+		irons:(w.irons||[]).filter(ir=>dist(a,ir)<18).slice(0,6).map(ir=>[ir.x|0,ir.y|0]),
+		buildings:(w.buildings||[]).filter(b=>dist(a,b)<18).slice(0,8).map(b=>({type:b.type,by:b.by,label:b.label||null,crop:b.type==='farm'?(b.crop||0):undefined,pos:[b.x|0,b.y|0]})),
+		heard:a.heard||[],
+		memories:(a.memories||[]).slice(-15),
+		lastThought:(a.thoughtHistory||[]).at(-1)||null
+	};
+}
+function executeAction(w,a,d,highlights,turnLogs){
+	if(!d||a.hp<=0)return;
+	const entry={name:a.name,thought:d.thought?String(d.thought):null,speech:d.speech?String(d.speech).slice(0,140):null,action:d.action||'wander',buildType:null,detail:''};
+	a.thoughtHistory=a.thoughtHistory||[];
+	a.memories=a.memories||[];
+	a.chatHistory=a.chatHistory||[];
+	if(entry.thought){a.lastThought=entry.thought;a.thoughtHistory.push(entry.thought);a.thoughtHistory=a.thoughtHistory.slice(-100);}
+	if(d.memory)a.memories.push(String(d.memory));
+	if(entry.speech){
+		a.lastSpeech=entry.speech;
+		a.chatHistory.push('나: '+entry.speech);a.chatHistory=a.chatHistory.slice(-120);
+		for(const b of w.agents){
+			if(b!==a&&b.hp>0&&dist(a,b)<14){
+				b.heard=b.heard||[];b.heard.push(a.name+': '+entry.speech);b.heard=b.heard.slice(-5);
+				b.chatHistory=b.chatHistory||[];b.chatHistory.push(a.name+': '+entry.speech);b.chatHistory=b.chatHistory.slice(-120);
+			}
+		}
+		addFeed(w,`${a.name} "${entry.speech}"`,highlights);
+	}else{a.lastSpeech=null;}
+
+	const act=entry.action;
+	const target=d.target?w.agents.find(b=>b.name===d.target&&b.hp>0):null;
+	if(act==='eat'&&a.food>0){
+		a.food--;a.hunger=clamp(a.hunger+30);a.hp=clamp(a.hp+10);entry.detail='음식을 먹었다.';
+	}else if(act==='gather_food'){
+		let f=null;
+		for(const q of w.foods)if(!f||dist(a,q)<dist(a,f))f=q;
+		if(f&&dist(a,f)<16){a.x=f.x;a.y=f.y;w.foods.splice(w.foods.indexOf(f),1);a.food++;entry.detail='음식을 주웠다.';}
+		else entry.detail='가까운 곳에 음식이 없었다.';
+	}else if(act==='gather_mat'){
+		a.mat=(a.mat||0)+1;entry.detail=`재료를 모았다. (보유 ${a.mat}개)`;
+	}else if(act==='gather_iron'){
+		let ir=null;
+		for(const q of w.irons)if(!ir||dist(a,q)<dist(a,ir))ir=q;
+		if(ir&&dist(a,ir)<18){
+			a.x=ir.x;a.y=ir.y;w.irons.splice(w.irons.indexOf(ir),1);a.iron=(a.iron||0)+1;
+			entry.detail=`철광석을 캤다! (보유 철 ${a.iron}개)`;
+			addFeed(w,`[채굴] ${a.name}이(가) 철광석을 캤다.`,highlights);
+		}else{
+			const dx=55-a.x,dy=12-a.y,l=Math.hypot(dx,dy)||1;
+			a.x=Math.max(1,Math.min(N-2,a.x+(dx/l)*8));a.y=Math.max(1,Math.min(N-2,a.y+(dy/l)*8));
+			entry.detail='철을 캐기 위해 북동쪽 철 광산 지대로 이동했다.';
+		}
+	}else if(act==='craft'){
+		const item=d.craftItem==='armor'?'armor':'sword';
+		if((a.iron||0)>=2){
+			if(item==='sword'&&!a.hasSword){a.iron-=2;a.hasSword=true;entry.detail='철 2개로 철검을 제작했다!';addFeed(w,`[제작] ${a.name}이(가) 철검을 만들었다!`,highlights);}
+			else if(item==='armor'&&!a.hasArmor){a.iron-=2;a.hasArmor=true;entry.detail='철 2개로 철갑옷을 제작했다!';addFeed(w,`[제작] ${a.name}이(가) 철갑옷을 만들었다!`,highlights);}
+			else entry.detail='이미 해당 장비를 가지고 있다.';
+		}else entry.detail=`장비를 만들려 했지만 철이 부족했다. (${a.iron||0}/2)`;
+	}else if(act==='build'){
+		const bType=BUILD_COST[d.buildType]?d.buildType:'campfire';
+		const cost=BUILD_COST[bType];
+		if((a.mat||0)>=cost){
+			const bx=Math.max(2,Math.min(N-3,isFinite(d.x)?Number(d.x):a.x+rnd(-1.2,1.2)));
+			const by=Math.max(2,Math.min(N-3,isFinite(d.y)?Number(d.y):a.y+rnd(-1.2,1.2)));
+			if(tileAt(bx|0,by|0)!==2){
+				a.mat-=cost;const label=d.label?String(d.label).slice(0,18):'';
+				const obj={id:w.buildings.length+1,type:bType,x:bx,y:by,by:a.name,turn:w.turn,label};
+				if(bType==='farm')obj.crop=0;
+				w.buildings.push(obj);entry.buildType=bType;
+				entry.detail=`${BNAME[bType]}${label?`("${label}")`:''}을(를) 지었다.`;
+				addFeed(w,`[건설] ${a.name}이(가) ${BNAME[bType]}을(를) 지었다.`,highlights);
+			}else entry.detail='물 위라서 짓지 못했다.';
+		}else{a.mat=(a.mat||0)+1;entry.detail=`재료가 부족해 먼저 재료를 모았다. (${a.mat}/${cost})`;}
+	}else if(act==='harvest'){
+		const myFarm=w.buildings.filter(b=>b.type==='farm'&&b.by===a.name&&(b.crop||0)>0).sort((x,y)=>dist(a,x)-dist(a,y))[0];
+		if(myFarm){
+			a.x=myFarm.x;a.y=myFarm.y;const got=myFarm.crop;myFarm.crop=0;a.food+=got;
+			entry.detail=`자기 농장에서 작물 ${got}개를 수확했다!`;
+			addFeed(w,`[수확] ${a.name}이(가) 농장에서 작물 ${got}개를 수확했다.`,highlights);
+		}else entry.detail='수확할 수 있는 자기 농장 작물이 아직 없다.';
+	}else if(act==='steal_farm'){
+		const otherFarm=w.buildings.filter(b=>b.type==='farm'&&b.by!==a.name&&(b.crop||0)>0).sort((x,y)=>dist(a,x)-dist(a,y))[0];
+		if(otherFarm){
+			a.x=otherFarm.x;a.y=otherFarm.y;const stolen=otherFarm.crop;otherFarm.crop=0;a.food+=stolen;
+			const owner=w.agents.find(x=>x.name===otherFarm.by);
+			if(owner){owner.heard=owner.heard||[];owner.heard.push(`${a.name}이(가) 내 농장에서 작물 ${stolen}개를 훔쳐갔다!`);owner.heard=owner.heard.slice(-5);}
+			entry.detail=`${otherFarm.by}의 농장에서 작물 ${stolen}개를 훔쳤다!`;
+			addFeed(w,`[도둑질] ${a.name}이(가) ${otherFarm.by}의 농장 작물 ${stolen}개를 훔쳤다!`,highlights);
+		}else entry.detail='훔칠 만한 남의 농장 작물이 없었다.';
+	}else if(act==='give_food'&&target&&a.food>0){
+		a.x=target.x+rnd(-1,1);a.y=target.y+rnd(-1,1);a.food--;target.food++;
+		target.heard=target.heard||[];target.heard.push(`${a.name}이(가) 음식을 주었다`);
+		entry.detail=`${target.name}에게 음식을 주었다.`;
+		addFeed(w,`${a.name} → ${target.name} 음식 전달`,highlights);
+	}else if(act==='attack'&&target){
+		a.x=target.x+rnd(-1,1);a.y=target.y+rnd(-1,1);
+		const rawDmg=a.hasSword?26:12;
+		const dmg=target.hasArmor?Math.ceil(rawDmg/2):rawDmg;
+		target.hp=clamp(target.hp-dmg);
+		const loot=target.food>0;if(loot){target.food--;a.food++;}
+		target.heard=target.heard||[];
+		target.heard.push(`${a.name}이(가) ${a.hasSword?'철검으로 ':''}공격했다(-${dmg}HP)${loot?' (음식 빼앗김)':''}`);
+		entry.detail=`${target.name}을(를) ${a.hasSword?'철검으로 ':''}공격했다(-${dmg}HP).`;
+		addFeed(w,`[공격] ${a.name} → ${target.name} (-${dmg}HP)`,highlights);
+		if(target.hp<=0){
+			target.deathTurn=w.turn;
+			entry.detail+=` ${target.name}이(가) 쓰러졌다! (${REVIVE_TURNS}턴 후 부활)`;
+			addFeed(w,`[사망] ${target.name}이(가) ${a.name}에게 쓰러졌다 (${REVIVE_TURNS}턴 후 부활)`,highlights);
+		}
+	}else if(act==='move_to'&&isFinite(d.x)&&isFinite(d.y)){
+		a.x=Math.max(1,Math.min(N-2,Number(d.x)));a.y=Math.max(1,Math.min(N-2,Number(d.y)));
+		entry.detail=`(${a.x|0}, ${a.y|0})으로 이동했다.`;
+	}else if(act==='talk'){
+		entry.detail=entry.speech?'주변에 말을 걸었다.':'주변을 살피며 침묵했다.';
+	}else if(act==='rest'){
+		entry.detail='쉬었다.';
+	}else{
+		a.x=Math.max(1,Math.min(N-2,a.x+rnd(-6,6)));a.y=Math.max(1,Math.min(N-2,a.y+rnd(-6,6)));
+		entry.detail='돌아다녔다.';
+	}
+	turnLogs.push(entry);
+}
+async function thinkOne(p,key,state){
+	const prompt=
+		'당신은 64x64 좌표 공간 안에 있다.\n'+
+		'물리 법칙: 시간이 지나면 hunger가 줄고 0이 되면 hp가 줄어든다. eat는 가진 food 1개를 먹어 hunger와 hp를 올린다. hp가 0이 되어 죽으면 5턴 뒤에 다른 이들과 가장 먼 곳에서 부활한다.\n'+
+		'지역 정보: 북동쪽 바위 광산(x:47~62, y:2~22)에서는 2턴마다 철(iron)이 생성되며 gather_iron으로 캘 수 있다. 남쪽 비옥 지대(x:14~34, y:40~60)는 식량이 풍부하게 생성된다.\n'+
+		"제작·건설·농사: craft로 철 2개를 써서 철검(craftItem:'sword', 공격력 26)이나 철갑옷(craftItem:'armor', 피해 절반)을 만들 수 있다. gather_mat로 mat를 모아 build(campfire:1, hut:2, totem:1, farm:2)를 지을 수 있다. 농장(farm)은 2턴마다 작물(crop)이 자라며(최대 3), harvest로 자기 농장을 수확하거나 steal_farm으로 남의 농장 작물을 훔칠 수 있다.\n"+
+		'아래 JSON 객체 하나만 출력하라 (한국어): {"thought":"속마음","speech":null,"action":"move_to|eat|gather_food|gather_mat|gather_iron|craft|build|harvest|steal_farm|give_food|attack|talk|wander|rest","target":null,"x":null,"y":null,"buildType":null,"craftItem":null,"label":null,"memory":null}\n'+
+		'현재 상태: '+JSON.stringify(state);
+
+	let lastErr=null;
+	for(const model of p.models){
+		for(let attempt=1;attempt<=2;attempt++){
+			try{
+				let res;
+				if(p.type==='gemini'){
+					res=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,{
+						method:'POST',
+						headers:{'Content-Type':'application/json','x-goog-api-key':key},
+						body:JSON.stringify({contents:[{parts:[{text:prompt}]}],generationConfig:{responseMimeType:'application/json'}})
+					});
+				}else{
+					res=await fetch(p.url,{
+						method:'POST',
+						headers:{'Content-Type':'application/json','Authorization':`Bearer ${key}`},
+						body:JSON.stringify({model,messages:[{role:'user',content:prompt}],temperature:0.8})
+					});
+				}
+				if(!res.ok){
+					const err=new Error(`HTTP ${res.status}`);err.status=res.status;
+					const ra=Number(res.headers.get('retry-after'));
+					err.retryAfterMs=isFinite(ra)&&ra>0?Math.min(15000,ra*1000):0;
+					throw err;
+				}
+				const data=await res.json();
+				const text=p.type==='gemini'
+					?data.candidates[0].content.parts.map(x=>x.text||'').join('')
+					:data.choices[0].message.content;
+				return parseJSON(text);
+			}catch(err){
+				lastErr=err;
+				const waitMs=err.retryAfterMs||(err.status===429?6000:2500);
+				await sleep(waitMs);
+			}
+		}
+	}
+	throw lastErr;
+}
+
+/* ===== 브라우저 실시간 모드 + 기록권(Lease) 제어 ===== */
+function activeProvidersForCfg(c){
+	return PROVIDERS.filter(p=>p.env==='GEMINI_API_KEY'?!!c.geminiKey:p.env==='GROQ_API_KEY'?!!c.groqKey:false);
+}
+function keyForProvider(p,c){
+	return p.env==='GEMINI_API_KEY'?c.geminiKey:p.env==='GROQ_API_KEY'?c.groqKey:'';
+}
+function updateLeaseBadge(){
+	const el=$('leaseBadge');
+	if(rtOn){el.className='mine';el.textContent='기록권: 내 브라우저 (실시간)';return;}
+	const leaseMs=W&&W.leaseUntil?new Date(W.leaseUntil).getTime():0;
+	if(leaseMs&&Date.now()<leaseMs){
+		const min=Math.ceil((leaseMs-Date.now())/60000);
+		el.className='other';el.textContent=`기록권: 다른 브라우저 (${min}분 남음)`;
+	}else{
+		el.className='';el.textContent='기록권: GitHub 자동';
+	}
+}
+function updateMeta(){
+	if(!W)return;
+	const alive=W.agents.filter(a=>a.hp>0).length;
+	$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length} · 건물 ${(W.buildings||[]).length} · 철 ${(W.irons||[]).length}`;
+	$('tAgent').textContent=`인물 (${W.agents.length}명)`;
+	updateLeaseBadge();
+}
+function syncWorldToUI(nextW,animate=true){
+	const oldAgents=W?W.agents:[];
+	const seedChanged=!W||W.seed!==nextW.seed;
+	W=nextW;
+	W.foods=W.foods||[];W.irons=W.irons||[];W.buildings=W.buildings||[];W.history=W.history||[];W.agents=W.agents||[];
+	if(seedChanged){makeMap(W.seed);drawGround();for(const a of W.agents)dispPos[a.name]={x:a.x,y:a.y};}
+	if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
+	updateMeta();renderFilters();renderSide();
+	if(seedChanged)resize();
+	else if(animate)startMoveAnim(oldAgents,W.agents);
+	else{for(const a of W.agents)dispPos[a.name]={x:a.x,y:a.y};render();}
+}
+
+async function rtPush(cfg,msg,release=false){
+	if(release){W.leaseOwner=null;W.leaseUntil=null;W.leaseHeartbeat=null;}
+	else{W.leaseOwner=SESSION_ID;W.leaseUntil=new Date(Date.now()+LEASE_MS).toISOString();W.leaseHeartbeat=new Date().toISOString();}
+	try{
+		ghSha=await ghWriteWorld(cfg,W,ghSha,msg);
+		dirtyTurns=0;
+		updateLeaseBadge();
+		return {synced:false};
+	}catch(err){
+		if(err.status===409||err.status===422){
+			const remote=await ghReadWorld(cfg);
+			ghSha=remote.sha;
+			if(remote.world.turn>W.turn){
+				syncWorldToUI(remote.world,true);
+				return {synced:true};
+			}
+			ghSha=await ghWriteWorld(cfg,W,ghSha,msg);
+			dirtyTurns=0;
+			updateLeaseBadge();
+			return {synced:false};
+		}
+		throw err;
+	}
+}
+
+async function executeTurnInBrowser(cfg){
+	const oldSnap=W.agents.map(a=>({name:a.name,x:a.x,y:a.y}));
+	const activeProvs=activeProvidersForCfg(cfg);
+	const activeNames=new Set(activeProvs.map(p=>p.name));
+	const highlights=[],turnLogs=[];
+
+	W.turn+=1;W.time+=15;
+
+	for(const a of W.agents){
+		if(a.hp<=0){
+			if(a.deathTurn==null)a.deathTurn=W.turn;
+			if(W.turn-a.deathTurn>=REVIVE_TURNS){
+				const spot=findFarthestSpot(W,a);
+				a.x=spot.x;a.y=spot.y;a.hp=80;a.hunger=80;a.food=Math.max(a.food||0,1);a.deathTurn=null;
+				a.heard=a.heard||[];a.heard.push(`사망 후 ${REVIVE_TURNS}턴이 지나 다른 이들과 가장 먼 곳(${spot.x|0}, ${spot.y|0})에서 부활했다.`);
+				a.heard=a.heard.slice(-5);
+				addFeed(W,`[부활] ${a.name}이(가) 가장 먼 곳(${spot.x|0}, ${spot.y|0})에서 부활했다!`,highlights);
+				turnLogs.push({name:a.name,thought:null,speech:null,action:'revive',buildType:null,detail:`사망 ${REVIVE_TURNS}턴 후 가장 먼 곳(${spot.x|0}, ${spot.y|0})에서 자동 부활했다!`});
+			}
+		}
+	}
+	if(W.turn%2===0){
+		if(W.irons.length<14){spawnIron(W);spawnIron(W);}
+		for(const b of W.buildings)if(b.type==='farm'&&(b.crop||0)<3)b.crop=(b.crop||0)+1;
+	}
+	/* 브라우저에 키가 입력된 AI만 허기 감소 (미입력 AI는 공정하게 대기) */
+	for(const a of W.agents){
+		if(a.hp<=0||!activeNames.has(a.name))continue;
+		a.hunger=clamp(a.hunger-5);
+		if(a.hunger===0)a.hp=clamp(a.hp-10);
+		if(a.hp<=0){
+			a.deathTurn=W.turn;
+			addFeed(W,`[사망] ${a.name}이(가) 굶주림으로 쓰러졌다 (${REVIVE_TURNS}턴 후 부활)`,highlights);
+			turnLogs.push({name:a.name,thought:null,speech:null,action:'death',buildType:null,detail:`굶주림으로 쓰러졌다. (${REVIVE_TURNS}턴 후 부활)`});
+		}
+	}
+
+	const errors=[];
+	const order=[...activeProvs].sort(()=>Math.random()-0.5);
+	let lastEnv=null;
+	for(const p of order){
+		if(!rtWanted&&!rtStopping)break;
+		const a=W.agents.find(x=>x.name===p.name);
+		if(!a||a.hp<=0)continue;
+		if(lastEnv===p.env)await sleep(1800);
+		lastEnv=p.env;
+		$('status').textContent=`${p.name} 생각 중...`;
+		try{
+			const decision=await thinkOne(p,keyForProvider(p,cfg),viewForAI(W,a));
+			a.heard=[];
+			executeAction(W,a,decision,highlights,turnLogs);
+		}catch(err){
+			errors.push(`${p.name}:${err.message}`);
+		}
+	}
+
+	W.history.push({
+		turn:W.turn,at:new Date().toISOString(),runner:'browser',
+		status:errors.length?`일부 오류 (${errors.join(', ')})`:'정상',
+		logs:turnLogs,
+		snapshot:W.agents.map(a=>({id:a.id,name:a.name,x:+a.x.toFixed(1),y:+a.y.toFixed(1),hp:a.hp|0,hasSword:!!a.hasSword,hasArmor:!!a.hasArmor}))
+	});
+	while(W.foods.length<160)spawnFood(W);
+	dirtyTurns+=1;
+	W.updatedAt=new Date().toISOString();
+	if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
+	updateMeta();renderFilters();renderSide();startMoveAnim(oldSnap,W.agents);
+}
+
+function scheduleNextRtTick(){
+	if(!rtOn||!rtWanted)return;
+	const cfg=loadCfg();
+	rtCountdown=Math.max(10,Number(cfg.intervalSec)||20);
+	const step=()=>{
+		if(!rtOn||!rtWanted)return;
+		$('bRt').textContent=`실시간 OFF (${rtCountdown}초)`;
+		if(rtCountdown<=0){rtRunOnce();return;}
+		rtCountdown--;
+		rtTimer=setTimeout(step,1000);
+	};
+	step();
+}
+
+async function rtRunOnce(){
+	if(!rtOn||!rtWanted||rtBusy)return;
+	const cfg=loadCfg();
+	rtBusy=true;
+	$('bRt').textContent='AI 진행 중...';
+	try{
+		await executeTurnInBrowser(cfg);
+		const leaseLeft=(W.leaseUntil?new Date(W.leaseUntil).getTime():0)-Date.now();
+		if(dirtyTurns>=Math.max(1,Number(cfg.syncEveryTurns)||1)||leaseLeft<3*60*1000){
+			$('status').textContent='GitHub 저장 중...';
+			const r=await rtPush(cfg,`Turn ${W.turn} (browser) [skip ci]`,false);
+			$('status').textContent=r.synced?'원격 턴과 동기화됨':`Turn ${W.turn} 저장 완료`;
+		}else{
+			$('status').textContent=`Turn ${W.turn} 진행됨 (미저장 ${dirtyTurns}턴)`;
+		}
+	}catch(err){
+		if(err.status===401||err.status===403){
+			$('status').textContent='토큰 권한 오류로 실시간 모드 종료';
+			rtBusy=false;await finishRtStop(true);return;
+		}
+		$('status').textContent='실시간 오류: '+err.message;
+	}finally{
+		rtBusy=false;
+	}
+	if(rtStopping){await finishRtStop(false);return;}
+	scheduleNextRtTick();
+}
+
+async function startRt(){
+	const cfg=loadCfg();
+	if(!cfg.ghToken||(!cfg.geminiKey&&!cfg.groqKey)){
+		openCfg('GitHub 토큰과 최소 1개의 AI API 키(Gemini 또는 Groq)를 먼저 입력해 주세요.');
+		return;
+	}
+	$('bRt').disabled=true;$('bRt').textContent='기록권 확인 중...';
+	try{
+		const remote=await ghReadWorld(cfg);
+		const leaseMs=remote.world.leaseUntil?new Date(remote.world.leaseUntil).getTime():0;
+		if(leaseMs&&Date.now()<leaseMs&&remote.world.leaseOwner&&remote.world.leaseOwner!==SESSION_ID){
+			const ok=confirm('다른 브라우저/탭이 현재 기록권을 사용 중입니다. 강제로 넘겨받을까요?');
+			if(!ok){$('bRt').disabled=false;$('bRt').textContent='실시간 시작';return;}
+		}
+		ghSha=remote.sha;
+		syncWorldToUI(remote.world,false);
+		await rtPush(cfg,'Claim browser lease [skip ci]',false);
+		rtOn=true;rtWanted=true;rtStopping=false;dirtyTurns=0;
+		$('bRt').disabled=false;$('bRt').classList.add('rt-on');
+		$('bRt').textContent='실시간 OFF';
+		$('status').textContent='기록권 확보 완료 · 실시간 시작!';
+		updateLeaseBadge();
+		rtRunOnce();
+	}catch(err){
+		$('bRt').disabled=false;$('bRt').textContent='실시간 시작';
+		$('status').textContent='시작 실패: '+err.message;
+	}
+}
+
+async function finishRtStop(skipPush){
+	clearTimeout(rtTimer);rtTimer=null;
+	const cfg=loadCfg();
+	if(!skipPush&&cfg.ghToken&&W){
+		$('bRt').disabled=true;$('bRt').textContent='기록권 반납 중...';
+		try{
+			await rtPush(cfg,`Release browser lease at Turn ${W.turn} [skip ci]`,true);
+			$('status').textContent='기록권 반납 완료 (GitHub 자동 실행 재개)';
+		}catch(err){
+			$('status').textContent='반납 저장 실패 (최대 10분 뒤 자동 만료): '+err.message;
+		}
+	}
+	rtOn=false;rtWanted=false;rtStopping=false;
+	$('bRt').disabled=false;$('bRt').classList.remove('rt-on');
+	$('bRt').textContent='실시간 시작';
+	countdown=POLL_SEC;
+	updateLeaseBadge();
+}
+
+function stopRt(){
+	if(!rtOn)return;
+	rtWanted=false;clearTimeout(rtTimer);rtTimer=null;
+	if(rtBusy){rtStopping=true;$('bRt').disabled=true;$('bRt').textContent='턴 마무리 후 반납...';}
+	else finishRtStop(false);
+}
+
+/* ===== 설정창 UI ===== */
+function openCfg(msg=''){
+	const c=loadCfg();
+	$('cfgGh').value=c.ghToken||'';
+	$('cfgGemini').value=c.geminiKey||'';
+	$('cfgGroq').value=c.groqKey||'';
+	$('cfgInterval').value=c.intervalSec||20;
+	$('cfgSyncEvery').value=String(c.syncEveryTurns||1);
+	$('cfgOwner').value=c.owner||DEFAULT_CFG.owner;
+	$('cfgRepo').value=c.repo||DEFAULT_CFG.repo;
+	$('cfgBranch').value=c.branch||DEFAULT_CFG.branch;
+	$('cfgMsg').textContent=msg;
+	$('cfgModal').style.display='flex';
+}
+$('bCfg').onclick=()=>openCfg('');
+$('bCfgClose').onclick=()=>{$('cfgModal').style.display='none';};
+$('bCfgSave').onclick=()=>{
+	const c={
+		ghToken:$('cfgGh').value.trim(),
+		geminiKey:$('cfgGemini').value.trim(),
+		groqKey:$('cfgGroq').value.trim(),
+		intervalSec:Math.max(10,Math.min(300,Number($('cfgInterval').value)||20)),
+		syncEveryTurns:Math.max(1,Math.min(5,Number($('cfgSyncEvery').value)||1)),
+		owner:$('cfgOwner').value.trim()||DEFAULT_CFG.owner,
+		repo:$('cfgRepo').value.trim()||DEFAULT_CFG.repo,
+		branch:$('cfgBranch').value.trim()||DEFAULT_CFG.branch
+	};
+	saveCfg(c);
+	$('cfgMsg').textContent='저장 완료! 이제 상단의 [실시간 시작] 버튼을 누르세요.';
+	setTimeout(()=>{$('cfgModal').style.display='none';},600);
+};
+$('bCfgClear').onclick=()=>{
+	if(!confirm('이 브라우저에 저장된 API 키와 GitHub 토큰을 모두 삭제할까요?'))return;
+	localStorage.removeItem(CFG_KEY);
+	openCfg('삭제 완료.');
+};
+
+/* ===== 픽셀 스프라이트 & 지도 렌더링 ===== */
 function makeMap(seed){
 	let s=seed||1;
 	const r=()=>(s=(s*16807)%2147483647)/2147483647;
@@ -120,7 +775,6 @@ function makeMap(seed){
 		}
 	}
 }
-
 function sprite(w,h,rects){
 	const c=document.createElement('canvas');c.width=w;c.height=h;
 	const g=c.getContext('2d');
@@ -131,23 +785,17 @@ const tree=sprite(24,32,[['#0003',4,28,16,4],[D,9,18,7,13],['#8a5a32',10,18,5,12
 const rock=sprite(16,14,[['#0003',1,11,15,3],[D,2,3,12,10],[D,4,1,8,3],['#85847c',3,4,10,8],['#b5b2a4',4,2,7,4],['#5f5e59',3,9,10,3]]);
 const berry=sprite(10,10,[['#0003',1,8,8,2],['#2f6b3a',1,3,8,5],['#4c9148',3,1,4,4],['#e0453a',2,4,2,2],['#e0453a',6,3,2,2],['#ffd1b0',6,3,1,1],['#e0453a',5,6,2,2]]);
 const ironOre=sprite(14,12,[['#0004',1,9,12,3],[D,2,2,10,9],['#58636e',3,3,8,7],['#8fa4b8',4,4,3,3],['#c9e1f5',5,4,2,1],['#8fa4b8',8,6,2,2]]);
-
 const spCampfire=sprite(16,16,[['#0004',2,12,12,3],[D,3,10,10,4],['#6e4323',4,11,8,2],['#915c33',5,10,6,2],['#d94e1f',5,6,6,5],['#f28c28',6,4,4,6],['#ffe066',7,6,2,3]]);
 const spHut=sprite(28,26,[['#0004',2,22,24,4],[D,3,12,22,12],[D,6,6,16,8],[D,10,2,8,5],['#9e733b',4,12,20,10],['#b88948',7,7,14,7],['#cfa15b',11,3,6,5],['#755228',4,19,20,3],[D,11,15,6,9],['#362112',12,16,4,8]]);
 const spTotem=sprite(14,22,[['#0004',2,19,10,3],[D,3,13,8,7],['#7d7b74',4,14,6,5],[D,4,8,6,6],['#9e9b91',5,9,4,4],[D,5,3,4,6],['#c2beb2',6,4,2,4],['#e8b25c',6,5,2,1]]);
 const spFarmEmpty=sprite(26,18,[['#0003',1,14,24,4],[D,2,3,22,13],['#6b4423',3,4,20,11],['#523217',3,6,20,2],['#523217',3,10,20,2],['#523217',3,13,20,1]]);
 const spFarmRipe=sprite(26,18,[['#0003',1,14,24,4],[D,2,3,22,13],['#6b4423',3,4,20,11],['#523217',3,6,20,2],['#523217',3,10,20,2],['#4c9148',4,3,3,4],['#e8c44a',5,2,2,2],['#4c9148',11,3,3,4],['#e8c44a',12,2,2,2],['#4c9148',18,3,3,4],['#e8c44a',19,2,2,2],['#4c9148',7,8,3,4],['#e8c44a',8,7,2,2],['#4c9148',15,8,3,4],['#e8c44a',16,7,2,2]]);
-
 const HIDE=['#c98b3c','#a84f3a','#d8c28f','#6f8a9e','#8d6aa0'],HAIR=['#2a1a10','#6b3b1d','#d9a441','#ddd6c8'];
 const people={};
 function person(id,armor){
 	const k=id+'_'+(armor?1:0);
-	return people[k]||(people[k]=sprite(12,18,[['#0003',1,15,10,3],
-		[D,2,0,8,8],[HAIR[id%4],3,1,6,3],['#e0a878',3,3,6,4],[HAIR[id%4],2,2,1,6],[D,4,4,1,1],[D,7,4,1,1],
-		[D,2,7,8,7],[armor?'#9db2c4':HIDE[id%5],3,8,6,5],[armor?'#5d7080':'#5a3820',3,10,6,1],['#e0a878',1,8,2,4],['#e0a878',9,8,2,4],
-		['#e0a878',3,13,2,4],['#e0a878',7,13,2,4]]));
+	return people[k]||(people[k]=sprite(12,18,[['#0003',1,15,10,3],[D,2,0,8,8],[HAIR[id%4],3,1,6,3],['#e0a878',3,3,6,4],[HAIR[id%4],2,2,1,6],[D,4,4,1,1],[D,7,4,1,1],[D,2,7,8,7],[armor?'#9db2c4':HIDE[id%5],3,8,6,5],[armor?'#5d7080':'#5a3820',3,10,6,1],['#e0a878',1,8,2,4],['#e0a878',9,8,2,4],['#e0a878',3,13,2,4],['#e0a878',7,13,2,4]]));
 }
-
 const ground=sprite(N*T,N*H+6,[]);
 function drawGround(){
 	const g=ground.getContext('2d');
@@ -155,8 +803,7 @@ function drawGround(){
 	g.clearRect(0,0,ground.width,ground.height);
 	for(let y=0;y<N;y++)for(let x=0;x<N;x++){
 		const ford=map[y][x]===2&&y%16===8,t=ford?3:map[y][x];
-		g.fillStyle=C[t][0];g.fillRect(x*T,y*H,T,H);
-		g.fillStyle=C[t][1];
+		g.fillStyle=C[t][0];g.fillRect(x*T,y*H,T,H);g.fillStyle=C[t][1];
 		for(let i=0;i<4;i++){const h=(x*73+y*151+i*37)%97;g.fillRect(x*T+h%14,y*H+(h*7)%10,t===2?4:2,t===2?1:2);}
 		if(t===2&&y&&map[y-1][x]!==2){g.fillStyle='#6b4a2c';g.fillRect(x*T,y*H,T,5);g.fillStyle='#d9f0f2';g.fillRect(x*T,y*H+5,T,1);}
 	}
@@ -180,8 +827,7 @@ cv.onpointermove=e=>{
 cv.onpointerup=e=>{
 	if(W&&drag&&drag.m<=5){
 		const rect=cv.getBoundingClientRect(),mx=e.clientX-rect.left,my=e.clientY-rect.top;
-		const agents=getActiveAgents();
-		const hit=agents.filter(a=>{const p=getPos(a);const [x,y]=toScreen(p.x*T,p.y*H);return Math.abs(mx-x)<10*cam.z+4&&my>y-18*cam.z-4&&my<y+8;}).sort((a,b)=>getPos(b).y-getPos(a).y)[0];
+		const hit=getActiveAgents().filter(a=>{const p=getPos(a);const [x,y]=toScreen(p.x*T,p.y*H);return Math.abs(mx-x)<10*cam.z+4&&my>y-18*cam.z-4&&my<y+8;}).sort((a,b)=>getPos(b).y-getPos(a).y)[0];
 		if(hit)selectAgent(hit.name);
 	}
 	drag=null;
@@ -195,46 +841,23 @@ cv.onwheel=e=>{
 
 function getActiveAgents(){
 	if(!W)return [];
-	if(viewTurn!=null){
-		const h=(W.history||[]).find(x=>x.turn===viewTurn);
-		if(h&&h.snapshot)return h.snapshot;
-	}
+	if(viewTurn!=null){const h=(W.history||[]).find(x=>x.turn===viewTurn);if(h&&h.snapshot)return h.snapshot;}
 	return W.agents||[];
 }
-function getPos(a){
-	if(viewTurn==null&&dispPos[a.name])return dispPos[a.name];
-	return {x:a.x,y:a.y};
-}
-
+function getPos(a){return (viewTurn==null&&dispPos[a.name])?dispPos[a.name]:{x:a.x,y:a.y};}
 function selectAgent(name){
-	if(!W)return;
-	const a=W.agents.find(x=>x.name===name);
-	if(!a)return;
-	sel=a;
-	const p=getPos(a);
-	cam.x=p.x*T;cam.y=p.y*H;
-	setTab('agent');render();
+	if(!W)return;const a=W.agents.find(x=>x.name===name);if(!a)return;
+	sel=a;const p=getPos(a);cam.x=p.x*T;cam.y=p.y*H;setTab('agent');render();
 }
-window.selectAgent=selectAgent;
-
 function viewSnapshot(turn){
-	viewTurn=turn;
-	$('replayTxt').textContent=`⏪ Turn ${turn} 시점 지도 보는 중`;
-	$('replayBanner').style.display='flex';
-	renderSide();render();
+	viewTurn=turn;$('replayTxt').textContent=`⏪ Turn ${turn} 시점 지도 보는 중`;
+	$('replayBanner').style.display='flex';renderSide();render();
 }
-function exitReplay(){
-	viewTurn=null;
-	$('replayBanner').style.display='none';
-	renderSide();render();
-}
-window.viewSnapshot=viewSnapshot;
-window.exitReplay=exitReplay;
+function exitReplay(){viewTurn=null;$('replayBanner').style.display='none';renderSide();render();}
+window.selectAgent=selectAgent;window.viewSnapshot=viewSnapshot;window.exitReplay=exitReplay;
 
-/* 새 턴 도착 시 부드러운 이동 애니메이션 */
 function startMoveAnim(oldAgents,newAgents){
-	const from={}, to={};
-	let moved=false;
+	const from={},to={};let moved=false;
 	for(const a of newAgents){
 		const old=oldAgents.find(x=>x.name===a.name);
 		from[a.name]=old?{x:old.x,y:old.y}:{x:a.x,y:a.y};
@@ -251,12 +874,11 @@ function stepAnim(now){
 	const t=Math.min(1,(now-animState.start)/animState.dur);
 	const ease=t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;
 	for(const name in animState.to){
-		const f=animState.from[name], o=animState.to[name];
+		const f=animState.from[name],o=animState.to[name];
 		dispPos[name]={x:f.x+(o.x-f.x)*ease,y:f.y+(o.y-f.y)*ease};
 	}
 	render();
-	if(t<1)requestAnimationFrame(stepAnim);
-	else animState=null;
+	if(t<1)requestAnimationFrame(stepAnim);else animState=null;
 }
 
 function drawBubble(x,y,text,isThought){
@@ -269,7 +891,6 @@ function drawBubble(x,y,text,isThought){
 	ctx.fillStyle=isThought?'#d4ebf7':'#fff7df';ctx.fillRect(bx,by,w,h);
 	ctx.fillStyle=D;lines.forEach((l,i)=>ctx.fillText(l,bx+6,by+15+i*15));
 }
-
 function render(){
 	ctx.imageSmoothingEnabled=false;
 	ctx.fillStyle='#1d2a24';ctx.fillRect(0,0,cv.width,cv.height);
@@ -277,8 +898,6 @@ function render(){
 	const put=(img,x,y)=>{const [sx,sy]=toScreen(x-img.width/2,y-img.height+2);ctx.drawImage(img,sx,sy,img.width*cam.z,img.height*cam.z);};
 	const [ox,oy]=toScreen(0,0);
 	ctx.drawImage(ground,ox,oy,ground.width*cam.z,ground.height*cam.z);
-
-	const agents=getActiveAgents();
 	const list=[
 		...props.map(p=>({y:p.y,d:()=>put(p.k==='tree'?tree:rock,p.x*T,p.y*H)})),
 		...(W.foods||[]).map(f=>({y:f.y,d:()=>put(berry,f.x*T,f.y*H)})),
@@ -295,12 +914,10 @@ function render(){
 			if(cam.z>1.1){
 				const cap=b.type==='farm'?`${b.by} 농장(${b.crop||0})`:(b.label||BNAME[b.type]||b.type);
 				ctx.font='11px system-ui';ctx.textAlign='center';
-				ctx.fillStyle=D;ctx.fillText(cap,x+1,y+12);
-				ctx.fillStyle=b.type==='farm'?'#b8f089':'#ffd98a';ctx.fillText(cap,x,y+11);
-				ctx.textAlign='left';
+				ctx.fillStyle=D;ctx.fillText(cap,x+1,y+12);ctx.fillStyle=b.type==='farm'?'#b8f089':'#ffd98a';ctx.fillText(cap,x,y+11);ctx.textAlign='left';
 			}
 		}})),
-		...agents.map(a=>{
+		...getActiveAgents().map(a=>{
 			const p=getPos(a);
 			return {y:p.y,d:()=>{
 				if(a.hp<=0)return put(rock,p.x*T,p.y*H);
@@ -310,14 +927,12 @@ function render(){
 				if(cam.z>1.1){
 					const eq=(a.hasSword?'⚔':'')+(a.hasArmor?'🛡':'');
 					const label=a.name+(eq?' '+eq:'');
-					ctx.font='11px system-ui';ctx.textAlign='center';
-					ctx.fillStyle=D;ctx.fillText(label,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(label,x,y+12);ctx.textAlign='left';
+					ctx.font='11px system-ui';ctx.textAlign='center';ctx.fillStyle=D;ctx.fillText(label,x+1,y+13);ctx.fillStyle='#fff';ctx.fillText(label,x,y+12);ctx.textAlign='left';
 				}
 			}};
 		})
 	];
 	list.sort((a,b)=>a.y-b.y).forEach(o=>o.d());
-
 	if(viewTurn==null&&bubMode!=='off'&&cam.z>1.2){
 		for(const a of W.agents){
 			if(a.hp<=0)continue;
@@ -327,9 +942,9 @@ function render(){
 	}
 }
 
+/* ===== 우측 연대기 / 대화 / 인물 UI ===== */
 function fmtTime(iso){
-	if(!iso)return '';
-	const d=new Date(iso);
+	if(!iso)return '';const d=new Date(iso);
 	return isNaN(d)?'':d.toLocaleString('ko-KR',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 }
 function setTab(t){
@@ -351,11 +966,9 @@ function renderFilters(){
 	f.querySelectorAll('.pill').forEach(b=>b.onclick=()=>{filterKind=b.dataset.k;renderFilters();renderSide();});
 	$('fWho').onchange=e=>{filterName=e.target.value;renderSide();};
 }
-
 function renderSide(){
 	if(!W){$('content').innerHTML='<div class="empty">데이터를 불러오는 중...</div>';return;}
 	const hist=(W.history||[]).slice().reverse();
-
 	if(tab==='chron'){
 		if(!hist.length){$('content').innerHTML='<div class="empty">아직 턴 기록이 없습니다.</div>';return;}
 		const html=hist.map(h=>{
@@ -368,13 +981,11 @@ function renderSide(){
 				return true;
 			});
 			if(!logs.length&&(filterName||filterKind!=='all'))return '';
+			const runnerBadge=h.runner==='browser'?'<span class="badge b-browser">실시간</span>':h.runner==='github'?'<span class="badge b-gh">GitHub</span>':'';
 			return `<div class="turn ${viewTurn===h.turn?'viewing':''}">
 				<div class="turn-hd">
-					<span>Turn ${h.turn}${h.status&&h.status!=='정상'?'<span class="badge b-err">'+esc(h.status)+'</span>':''}</span>
-					<span>
-						${h.snapshot?`<button class="btn-snap" onclick="viewSnapshot(${h.turn})">이 시점 지도</button> `:''}
-						${fmtTime(h.at)}
-					</span>
+					<span>Turn ${h.turn}${runnerBadge}${h.status&&h.status!=='정상'?'<span class="badge b-err">'+esc(h.status)+'</span>':''}</span>
+					<span>${h.snapshot?`<button class="btn-snap" onclick="viewSnapshot(${h.turn})">이 시점 지도</button> `:''}${fmtTime(h.at)}</span>
 				</div>
 				${logs.length?logs.map(l=>`
 					<div class="entry">
@@ -411,12 +1022,10 @@ function renderSide(){
 		}
 		$('content').innerHTML=items.join('')||'<div class="empty">표시할 대화나 속마음이 없습니다.</div>';
 	}else{
-		const roster='<div class="roster">'+W.agents.map(a=>
-			`<button class="chip ${sel&&sel.name===a.name?'on':''} ${a.hp<=0?'dead':''}" onclick="selectAgent('${esc(a.name)}')">${esc(a.name)}</button>`
-		).join('')+'</div>';
+		const roster='<div class="roster">'+W.agents.map(a=>`<button class="chip ${sel&&sel.name===a.name?'on':''} ${a.hp<=0?'dead':''}" onclick="selectAgent('${esc(a.name)}')">${esc(a.name)}</button>`).join('')+'</div>';
 		if(!sel){$('content').innerHTML=roster+'<div class="empty">위 이름 버튼이나 지도에서 인물을 클릭해 보세요.</div>';return;}
 		const built=(W.buildings||[]).filter(b=>b.by===sel.name);
-		const leftRevive=sel.hp<=0&&sel.deathTurn!=null?Math.max(0,5-(W.turn-sel.deathTurn)):0;
+		const leftRevive=sel.hp<=0&&sel.deathTurn!=null?Math.max(0,REVIVE_TURNS-(W.turn-sel.deathTurn)):0;
 		const list=(title,arr,cls='card')=>'<h3>'+title+'</h3>'+(arr&&arr.length?arr.slice().reverse().map(t=>`<div class="${cls}">${esc(t)}</div>`).join(''):'<div class="empty">아직 없음</div>');
 		$('content').innerHTML=roster+`
 			<h3>${esc(sel.name)}${sel.hp<=0?` (사망 · 부활까지 ${leftRevive}턴)`:''} <span class="badge b-trait">${esc(sel.trait)}</span></h3>
@@ -431,39 +1040,42 @@ function renderSide(){
 	}
 }
 
+/* ===== 일반 관전용 데이터 로딩 ===== */
 async function loadData(silent=false){
+	if(rtOn)return;
+	const cfg=loadCfg();
 	if(!silent)$('status').textContent='불러오는 중...';
 	try{
-		const res=await fetch('https://raw.githubusercontent.com/ionseoeoeonnam-cpu/ai-sandbox/main/world_state.json?t='+Date.now());
-		if(!res.ok)throw new Error('HTTP '+res.status);
-		const nextW=await res.json();
-		if(W&&silent&&nextW.turn===W.turn&&nextW.updatedAt===W.updatedAt)return;
-
-		const oldAgents=W?W.agents:[];
-		const isFirst=!W;
-		W=nextW;
-		if(isFirst){makeMap(W.seed);drawGround();for(const a of W.agents)dispPos[a.name]={x:a.x,y:a.y};}
-		const alive=W.agents.filter(a=>a.hp>0).length;
-		$('meta').textContent=`Turn ${W.turn||0} · 생존 ${alive}/${W.agents.length} · 건물 ${(W.buildings||[]).length} · 철광석 ${(W.irons||[]).length}`;
-		$('tAgent').textContent=`인물 (${W.agents.length}명)`;
+		let nextW;
+		if(cfg.ghToken){
+			const remote=await ghReadWorld(cfg);
+			ghSha=remote.sha;nextW=remote.world;
+		}else{
+			const res=await fetch(rawWorldUrl(cfg),{cache:'no-store'});
+			if(!res.ok)throw new Error('HTTP '+res.status);
+			nextW=await res.json();
+		}
+		if(W&&silent&&nextW.turn===W.turn&&nextW.updatedAt===W.updatedAt&&nextW.leaseUntil===W.leaseUntil){updateLeaseBadge();return;}
+		syncWorldToUI(nextW,!!W);
 		$('status').textContent=W.updatedAt?'업데이트: '+fmtTime(W.updatedAt):'완료';
-		if(sel)sel=W.agents.find(a=>a.name===sel.name)||null;
-		renderFilters();renderSide();
-		if(isFirst)resize();
-		else startMoveAnim(oldAgents,W.agents);
 	}catch(e){
 		if(!silent)$('status').textContent='불러오기 실패: '+e.message;
 	}
 }
 
-/* 30초 자동 갱신 타이머 */
+/* ===== 이벤트 연결 & 타이머 ===== */
 setInterval(()=>{
-	if(!autoOn)return;
+	if(rtOn||!autoOn)return;
 	countdown--;
 	if(countdown<=0){countdown=POLL_SEC;loadData(true);}
 	$('bAuto').textContent=`자동 갱신 ON (${countdown}초)`;
 },1000);
 
+addEventListener('beforeunload',e=>{
+	if(rtOn&&(rtBusy||dirtyTurns>0)){e.preventDefault();e.returnValue='';}
+});
+
+$('bRt').onclick=()=>rtOn?stopRt():startRt();
 $('bAuto').onclick=()=>{
 	autoOn=!autoOn;countdown=POLL_SEC;
 	$('bAuto').classList.toggle('on',autoOn);
