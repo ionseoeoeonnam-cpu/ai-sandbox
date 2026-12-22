@@ -43,7 +43,7 @@ const PROVIDERS = [
 		id: 5, name: "Llama", company: "Meta (Groq)",
 		env: "GROQ_API_KEY", type: "openai",
 		url: "https://api.groq.com/openai/v1/chat/completions",
-		models: ["llama-3.3-70b-versatile"]
+		models: ["llama-3.1-8b-instant", "llama-3.3-70b-versatile"]
 	},
 	{
 		id: 6, name: "Mistral", company: "Mistral",
